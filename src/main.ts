@@ -27,6 +27,10 @@ async function syncLocale() {
   setLocale(locale);
 }
 
-document.getElementById("splash")?.remove();
-mount(App, { target: document.getElementById("app")! });
-void syncLocale();
+async function boot() {
+  await syncLocale();
+  document.getElementById("splash")?.remove();
+  mount(App, { target: document.getElementById("app")! });
+}
+
+void boot();
