@@ -1,0 +1,260 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version x.y.z (empty = next minor from latest tag)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: Tests and quality gates
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libgtk-3-dev
+
+      - name: Validate updater signing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          key="${TAURI_SIGNING_PRIVATE_KEY:-}"
+          if [[ -z "$key" ]]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY is required" >&2
+            exit 1
+          fi
+          if [[ "$key" == /* || "$key" == ./* || "$key" == ../* || "$key" == ~* || -f "$key" ]]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY must be the key content, not a path" >&2
+            exit 1
+          fi
+          if (( ${#key} < 200 )); then
+            echo "TAURI_SIGNING_PRIVATE_KEY is too short to be a valid minisign key" >&2
+            exit 1
+          fi
+          if [[ "$key" != dW50cnVzdGVk* && "$key" != *"untrusted comment:"* ]]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY does not look like a minisign key" >&2
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend tests
+        run: pnpm test
+
+      - name: Frontend type and Svelte check
+        run: pnpm check
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  version:
+    name: Compute version and draft release
+    needs: tests
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      skip: ${{ steps.version.outputs.skip }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Reject placeholder updater configuration
+        run: |
+          set -euo pipefail
+          if grep -Eq 'REPLACE_WITH_PUBLIC_KEY|<OWNER>|<REPO>|OWNER/REPO' src-tauri/tauri.conf.json; then
+            echo "tauri.conf.json still contains updater placeholders" >&2
+            exit 1
+          fi
+
+      - name: Compute next version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: bash .github/scripts/next-version.sh
+
+      - name: Sync version files and commit
+        if: steps.version.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/set-version.sh "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${TAG} [skip ci]"
+            git push
+          fi
+
+      - name: Create or reuse draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json databaseId >/dev/null 2>&1; then
+            release_id="$(gh release view "$TAG" --json databaseId -q .databaseId)"
+          else
+            notes="Rack ${TAG}
+
+          Assets:
+          - Windows: .msi / .exe installer
+          - macOS (arm64): .dmg
+          - Linux: .deb / .AppImage
+
+          Unsigned builds may trigger SmartScreen or Gatekeeper warnings."
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Rack ${TAG}" --notes "$notes"
+            release_id="$(gh release view "$TAG" --json databaseId -q .databaseId)"
+          fi
+          echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: version
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+    runs-on: ${{ matrix.platform }}
+    env:
+      RELEASE_ID: ${{ needs.version.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libgtk-3-dev
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply release version
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash .github/scripts/set-version.sh "$VERSION"
+
+      - name: Build and upload with Tauri Action
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.version.outputs.release_id }}
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 3
+          args: ${{ matrix.args }}
+
+  publish:
+    name: Verify assets and publish release
+    needs: [version, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Verify draft assets and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets="$(gh release view "$TAG" --json assets -q '.assets[].name')"
+          echo "$assets"
+          echo "$assets" | grep -Eq '^latest\.json$' || { echo "Missing latest.json" >&2; exit 1; }
+          echo "$assets" | grep -Eq '\.(msi|exe)$' || { echo "Missing Windows installer" >&2; exit 1; }
+          echo "$assets" | grep -Eq '\.(AppImage|deb)$' || { echo "Missing Linux installer" >&2; exit 1; }
+          echo "$assets" | grep -Eq '\.dmg$' || { echo "Missing macOS dmg" >&2; exit 1; }
+          gh release edit "$TAG" --draft=false

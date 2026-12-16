@@ -1,0 +1,38 @@
+[package]
+name = "rack"
+version = "1.0.0"
+description = "Rack marketing materials stock manager"
+authors = ["Rack"]
+edition = "2021"
+
+[lib]
+name = "rack_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+chrono = "0.4.46"
+rust_xlsxwriter = "0.106.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+zip = "9.9.0"
+quick-xml = "0.42.0"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
