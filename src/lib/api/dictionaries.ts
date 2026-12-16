@@ -1,8 +1,30 @@
 import { call } from "./client";
-import type { DictKind, DictionaryRow } from "./types";
+import type {
+  DictKind,
+  DictionaryRow,
+  ItemSuggestion,
+  RecipientSuggestion,
+  SupplierSuggestion,
+} from "./types";
 
 export function searchDictionary(kind: DictKind, query: string): Promise<string[]> {
   return call<string[]>("search_dictionary", { kind, query });
+}
+
+export function searchItems(query: string): Promise<ItemSuggestion[]> {
+  return call<ItemSuggestion[]>("search_items", { query });
+}
+
+export function searchRecipients(query: string): Promise<RecipientSuggestion[]> {
+  return call<RecipientSuggestion[]>("search_recipients", { query });
+}
+
+export function searchSuppliers(query: string): Promise<SupplierSuggestion[]> {
+  return call<SupplierSuggestion[]>("search_suppliers", { query });
+}
+
+export function searchPositions(query: string): Promise<string[]> {
+  return call<string[]>("search_positions", { query });
 }
 
 export function listDictionary(kind: DictKind): Promise<DictionaryRow[]> {

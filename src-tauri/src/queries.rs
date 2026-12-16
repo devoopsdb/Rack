@@ -1,5 +1,7 @@
 use crate::db::now_local_iso;
-use crate::dictionaries::{find_or_create_category, find_or_create_recipient};
+use crate::dictionaries::{
+    find_or_create_category, find_or_create_recipient, find_or_create_supplier,
+};
 use crate::i18n::{Key, Lang};
 use crate::images;
 use crate::models::{
@@ -47,20 +49,25 @@ fn map_item_row(row: &rusqlite::Row<'_>, images_dir: &Path) -> rusqlite::Result<
         status: status_for_balance(balance),
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
+        last_supplier_name: row.get(8)?,
+        last_supplier_phone: row.get(9)?,
     })
 }
+
+const STOCK_SELECT: &str = "SELECT i.id, i.name, i.category_id, c.name, i.image_file, i.current_balance, i.created_at, i.updated_at, s.name, s.contact_phone \
+     FROM items i JOIN categories c ON c.id = i.category_id \
+     LEFT JOIN suppliers s ON s.id = ( \
+         SELECT ol.supplier_id FROM operation_lines ol JOIN operations o ON o.id = ol.operation_id \
+         WHERE ol.item_id = i.id AND ol.supplier_id IS NOT NULL \
+         ORDER BY o.occurred_at DESC, o.id DESC LIMIT 1 \
+     )";
 
 fn load_all_stock_items(
     conn: &Connection,
     images_dir: &Path,
     lang: Lang,
 ) -> Result<Vec<StockItem>, AppError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT i.id, i.name, i.category_id, c.name, i.image_file, i.current_balance, i.created_at, i.updated_at \
-             FROM items i JOIN categories c ON c.id = i.category_id",
-        )
-        .map_err(|_| db_err(lang))?;
+    let mut stmt = conn.prepare(STOCK_SELECT).map_err(|_| db_err(lang))?;
     let mapped = stmt
         .query_map([], |row| map_item_row(row, images_dir))
         .map_err(|_| db_err(lang))?;
@@ -75,12 +82,8 @@ fn fetch_item_by_id(
     images_dir: &Path,
     lang: Lang,
 ) -> Result<StockItem, AppError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT i.id, i.name, i.category_id, c.name, i.image_file, i.current_balance, i.created_at, i.updated_at \
-             FROM items i JOIN categories c ON c.id = i.category_id WHERE i.id = ?1",
-        )
-        .map_err(|_| db_err(lang))?;
+    let sql = format!("{STOCK_SELECT} WHERE i.id = ?1");
+    let mut stmt = conn.prepare(&sql).map_err(|_| db_err(lang))?;
     stmt.query_row(params![id], |row| map_item_row(row, images_dir))
         .optional()
         .map_err(|_| db_err(lang))?
@@ -180,6 +183,34 @@ pub fn create_item(
     if !(0..=MAX_QUANTITY).contains(&input.initial_quantity) {
         return Err(AppError::validation_key(lang, Key::InvalidQuantity));
     }
+    let supplier_input: Option<(String, Option<String>)> = if input.initial_quantity > 0 {
+        let supplier_name = input
+            .supplier_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match supplier_name {
+            Some(raw_name) => {
+                let supplier_display =
+                    validate_display_name(raw_name, 200, lang, Key::NameRequired)?;
+                let phone = crate::text::validate_phone_opt(input.supplier_phone.as_deref(), lang)?;
+                Some((supplier_display, phone))
+            }
+            None => {
+                if input
+                    .supplier_phone
+                    .as_deref()
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    return Err(AppError::validation_key(lang, Key::PhoneRequiresSupplier));
+                }
+                None
+            }
+        }
+    } else {
+        None
+    };
     let new_file = match input
         .image_source_path
         .as_deref()
@@ -194,39 +225,67 @@ pub fn create_item(
         None => None,
     };
 
-    let result: Result<i64, AppError> = (|| {
+    let result: Result<(i64, Option<String>), AppError> = (|| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| db_err(lang))?;
         let name_key = normalize_key(&name);
-        let duplicate: Option<i64> = tx
+        let existing: Option<(i64, String, Option<String>)> = tx
             .query_row(
-                "SELECT id FROM items WHERE name_norm = ?1",
+                "SELECT id, name, image_file FROM items WHERE name_norm = ?1",
                 params![name_key],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(|_| db_err(lang))?;
-        if duplicate.is_some() {
-            return Err(AppError::of(ErrorCode::Duplicate, lang));
-        }
         let (category_id, category_name) = find_or_create_category(&tx, &category_display, lang)?;
         let now = now_local_iso();
-        tx.execute(
-            "INSERT INTO items (name, name_norm, category_id, image_file, current_balance, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-            params![
-                name,
-                name_key,
-                category_id,
-                new_file.as_deref(),
-                input.initial_quantity,
-                now
-            ],
-        )
-        .map_err(|_| db_err(lang))?;
-        let item_id = tx.last_insert_rowid();
+        let (item_id, item_name_snapshot, old_file_to_delete) = if let Some((
+            existing_id,
+            existing_name,
+            existing_image,
+        )) = existing
+        {
+            let final_image = match new_file.as_deref() {
+                Some(file) => Some(file.to_string()),
+                None => existing_image.clone(),
+            };
+            tx.execute(
+                "UPDATE items SET category_id = ?1, image_file = ?2, current_balance = current_balance + ?3, updated_at = ?4 WHERE id = ?5",
+                params![category_id, final_image, input.initial_quantity, now, existing_id],
+            )
+            .map_err(|_| db_err(lang))?;
+            let old_to_delete = if new_file.is_some() {
+                existing_image
+            } else {
+                None
+            };
+            (existing_id, existing_name, old_to_delete)
+        } else {
+            tx.execute(
+                "INSERT INTO items (name, name_norm, category_id, image_file, current_balance, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![
+                    name,
+                    name_key,
+                    category_id,
+                    new_file.as_deref(),
+                    input.initial_quantity,
+                    now
+                ],
+            )
+            .map_err(|_| db_err(lang))?;
+            (tx.last_insert_rowid(), name.clone(), None)
+        };
         if input.initial_quantity > 0 {
+            let supplier_data = match supplier_input.as_ref() {
+                Some((supplier_name, phone)) => {
+                    let (supplier_id, display_name, resulting_phone) =
+                        find_or_create_supplier(&tx, supplier_name, phone.as_deref(), lang)?;
+                    Some((supplier_id, display_name, resulting_phone))
+                }
+                None => None,
+            };
             tx.execute(
                 "INSERT INTO operations (kind, occurred_at, recipient_id, recipient_name_snapshot, note, created_at) \
                  VALUES ('inflow', ?1, NULL, NULL, NULL, ?2)",
@@ -234,19 +293,37 @@ pub fn create_item(
             )
             .map_err(|_| db_err(lang))?;
             let operation_id = tx.last_insert_rowid();
+            let (supplier_id, supplier_name, supplier_phone) = match supplier_data {
+                Some((id, name, phone)) => (Some(id), Some(name), phone),
+                None => (None, None, None),
+            };
             tx.execute(
-                "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![operation_id, item_id, name, category_name, input.initial_quantity],
+                "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, supplier_id, supplier_name_snapshot, supplier_phone_snapshot, quantity) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    operation_id,
+                    item_id,
+                    item_name_snapshot,
+                    category_name,
+                    supplier_id,
+                    supplier_name,
+                    supplier_phone,
+                    input.initial_quantity
+                ],
             )
             .map_err(|_| db_err(lang))?;
         }
         tx.commit().map_err(|_| db_err(lang))?;
-        Ok(item_id)
+        Ok((item_id, old_file_to_delete))
     })();
 
     match result {
-        Ok(item_id) => fetch_item_by_id(conn, item_id, images_dir, lang),
+        Ok((item_id, old_file_to_delete)) => {
+            if let Some(file) = old_file_to_delete.as_deref() {
+                images::remove_image_file(images_dir, file);
+            }
+            fetch_item_by_id(conn, item_id, images_dir, lang)
+        }
         Err(err) => {
             if let Some(file) = new_file.as_deref() {
                 images::remove_image_file(images_dir, file);
@@ -403,7 +480,16 @@ fn validate_note(note: Option<&str>, lang: Lang) -> Result<Option<String>, AppEr
     }
 }
 
-type RawOperationRow = (i64, String, String, Option<String>, Option<String>, String);
+type RawOperationRow = (
+    i64,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+);
 
 fn get_operation(
     conn: &Connection,
@@ -412,7 +498,7 @@ fn get_operation(
 ) -> Result<OperationRecord, AppError> {
     let row: Option<RawOperationRow> = conn
         .query_row(
-            "SELECT id, kind, occurred_at, recipient_name_snapshot, note, created_at FROM operations WHERE id = ?1",
+            "SELECT id, kind, occurred_at, recipient_name_snapshot, recipient_position_snapshot, recipient_phone_snapshot, note, created_at FROM operations WHERE id = ?1",
             params![operation_id],
             |row| {
                 Ok((
@@ -422,13 +508,23 @@ fn get_operation(
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| db_err(lang))?;
-    let (id, kind_raw, occurred_at, recipient_name, note, created_at) =
-        row.ok_or_else(|| AppError::of(ErrorCode::NotFound, lang))?;
+    let (
+        id,
+        kind_raw,
+        occurred_at,
+        recipient_name,
+        recipient_position,
+        recipient_phone,
+        note,
+        created_at,
+    ) = row.ok_or_else(|| AppError::of(ErrorCode::NotFound, lang))?;
     let kind = match kind_raw.as_str() {
         "inflow" => OperationKind::Inflow,
         "outflow" => OperationKind::Outflow,
@@ -436,7 +532,7 @@ fn get_operation(
     };
     let mut stmt = conn
         .prepare(
-            "SELECT item_id, item_name_snapshot, category_name_snapshot, quantity FROM operation_lines WHERE operation_id = ?1 ORDER BY id ASC",
+            "SELECT item_id, item_name_snapshot, category_name_snapshot, quantity, supplier_name_snapshot, supplier_phone_snapshot FROM operation_lines WHERE operation_id = ?1 ORDER BY id ASC",
         )
         .map_err(|_| db_err(lang))?;
     let mapped = stmt
@@ -446,6 +542,8 @@ fn get_operation(
                 item_name: row.get(1)?,
                 category_name: row.get(2)?,
                 quantity: row.get(3)?,
+                supplier_name: row.get(4)?,
+                supplier_phone: row.get(5)?,
             })
         })
         .map_err(|_| db_err(lang))?;
@@ -458,6 +556,8 @@ fn get_operation(
         kind,
         occurred_at,
         recipient_name,
+        recipient_position,
+        recipient_phone,
         note,
         lines,
         total_quantity,
@@ -475,6 +575,34 @@ pub fn replenish_item(
     }
     let occurred_at = validate_occurred_at(&input.occurred_at, lang)?;
     let note = validate_note(input.note.as_deref(), lang)?;
+    let supplier_display = match input
+        .supplier_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_name) => Some(validate_display_name(
+            raw_name,
+            200,
+            lang,
+            Key::NameRequired,
+        )?),
+        None => None,
+    };
+    if supplier_display.is_none()
+        && input
+            .supplier_phone
+            .as_deref()
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    {
+        return Err(AppError::validation_key(lang, Key::PhoneRequiresSupplier));
+    }
+    let supplier_phone = if supplier_display.is_some() {
+        crate::text::validate_phone_opt(input.supplier_phone.as_deref(), lang)?
+    } else {
+        None
+    };
     let operation_id = {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -503,6 +631,14 @@ pub fn replenish_item(
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|_| db_err(lang))?;
+        let supplier_data = match supplier_display.as_deref() {
+            Some(name) => {
+                let (id, display_name, resulting_phone) =
+                    find_or_create_supplier(&tx, name, supplier_phone.as_deref(), lang)?;
+                Some((id, display_name, resulting_phone))
+            }
+            None => None,
+        };
         tx.execute(
             "INSERT INTO operations (kind, occurred_at, recipient_id, recipient_name_snapshot, note, created_at) \
              VALUES ('inflow', ?1, NULL, NULL, ?2, ?3)",
@@ -510,10 +646,23 @@ pub fn replenish_item(
         )
         .map_err(|_| db_err(lang))?;
         let operation_id = tx.last_insert_rowid();
+        let (supplier_id, supplier_name, supplier_phone_snapshot) = match supplier_data {
+            Some((id, name, phone)) => (Some(id), Some(name), phone),
+            None => (None, None, None),
+        };
         tx.execute(
-            "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![operation_id, input.item_id, item_name, category_name, input.quantity],
+            "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, supplier_id, supplier_name_snapshot, supplier_phone_snapshot, quantity) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                operation_id,
+                input.item_id,
+                item_name,
+                category_name,
+                supplier_id,
+                supplier_name,
+                supplier_phone_snapshot,
+                input.quantity
+            ],
         )
         .map_err(|_| db_err(lang))?;
         tx.commit().map_err(|_| db_err(lang))?;
@@ -548,8 +697,18 @@ pub fn issue_items(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| db_err(lang))?;
-        let (recipient_id, recipient_snapshot) =
-            find_or_create_recipient(&tx, &recipient_display, lang)?;
+        let (
+            recipient_id,
+            recipient_snapshot,
+            recipient_position_snapshot,
+            recipient_phone_snapshot,
+        ) = find_or_create_recipient(
+            &tx,
+            &recipient_display,
+            input.recipient_position.as_deref(),
+            input.recipient_phone.as_deref(),
+            lang,
+        )?;
         let mut loaded: Vec<(i64, String, String, i64)> = Vec::with_capacity(input.lines.len());
         for line in &input.lines {
             let row: Option<(String, String, i64)> = tx
@@ -580,9 +739,17 @@ pub fn issue_items(
             .map_err(|_| db_err(lang))?;
         }
         tx.execute(
-            "INSERT INTO operations (kind, occurred_at, recipient_id, recipient_name_snapshot, note, created_at) \
-             VALUES ('outflow', ?1, ?2, ?3, ?4, ?5)",
-            params![occurred_at, recipient_id, recipient_snapshot, note, now],
+            "INSERT INTO operations (kind, occurred_at, recipient_id, recipient_name_snapshot, recipient_position_snapshot, recipient_phone_snapshot, note, created_at) \
+             VALUES ('outflow', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                occurred_at,
+                recipient_id,
+                recipient_snapshot,
+                recipient_position_snapshot,
+                recipient_phone_snapshot,
+                note,
+                now
+            ],
         )
         .map_err(|_| db_err(lang))?;
         let operation_id = tx.last_insert_rowid();
@@ -606,7 +773,7 @@ pub(crate) fn load_all_operations(
 ) -> Result<Vec<OperationRecord>, AppError> {
     let mut line_stmt = conn
         .prepare(
-            "SELECT operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity FROM operation_lines ORDER BY id ASC",
+            "SELECT operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity, supplier_name_snapshot, supplier_phone_snapshot FROM operation_lines ORDER BY id ASC",
         )
         .map_err(|_| db_err(lang))?;
     let line_rows = line_stmt
@@ -618,6 +785,8 @@ pub(crate) fn load_all_operations(
                     item_name: row.get(2)?,
                     category_name: row.get(3)?,
                     quantity: row.get(4)?,
+                    supplier_name: row.get(5)?,
+                    supplier_phone: row.get(6)?,
                 },
             ))
         })
@@ -631,7 +800,7 @@ pub(crate) fn load_all_operations(
 
     let mut op_stmt = conn
         .prepare(
-            "SELECT id, kind, occurred_at, recipient_name_snapshot, note, created_at FROM operations ORDER BY occurred_at DESC, id DESC",
+            "SELECT id, kind, occurred_at, recipient_name_snapshot, recipient_position_snapshot, recipient_phone_snapshot, note, created_at FROM operations ORDER BY occurred_at DESC, id DESC",
         )
         .map_err(|_| db_err(lang))?;
     let ops = op_stmt
@@ -642,14 +811,24 @@ pub(crate) fn load_all_operations(
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
-                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, String>(7)?,
             ))
         })
         .map_err(|_| db_err(lang))?;
     let mut records = Vec::new();
     for row in ops {
-        let (id, kind_raw, occurred_at, recipient_name, note, created_at) =
-            row.map_err(|_| db_err(lang))?;
+        let (
+            id,
+            kind_raw,
+            occurred_at,
+            recipient_name,
+            recipient_position,
+            recipient_phone,
+            note,
+            created_at,
+        ) = row.map_err(|_| db_err(lang))?;
         let kind = match kind_raw.as_str() {
             "inflow" => OperationKind::Inflow,
             "outflow" => OperationKind::Outflow,
@@ -662,6 +841,8 @@ pub(crate) fn load_all_operations(
             kind,
             occurred_at,
             recipient_name,
+            recipient_position,
+            recipient_phone,
             note,
             lines,
             total_quantity,
@@ -669,6 +850,18 @@ pub(crate) fn load_all_operations(
         });
     }
     Ok(records)
+}
+
+fn phone_matches(phone: Option<&str>, key: &str) -> bool {
+    let Some(phone) = phone else {
+        return false;
+    };
+    let phone_digits: String = phone.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    let key_digits: String = key.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    if !key_digits.is_empty() && phone_digits.contains(&key_digits) {
+        return true;
+    }
+    normalize_key(phone).contains(key)
 }
 
 pub(crate) fn validate_filter_date(value: &str, lang: Lang) -> Result<NaiveDate, AppError> {
@@ -747,12 +940,24 @@ pub fn list_operations(
                 let line_match = op.lines.iter().any(|line| {
                     normalize_key(&line.item_name).contains(key)
                         || normalize_key(&line.category_name).contains(key)
+                        || line
+                            .supplier_name
+                            .as_deref()
+                            .map(|name| normalize_key(name).contains(key))
+                            .unwrap_or(false)
+                        || phone_matches(line.supplier_phone.as_deref(), key)
                 });
                 let recipient_match = op
                     .recipient_name
                     .as_deref()
                     .map(|name| normalize_key(name).contains(key))
-                    .unwrap_or(false);
+                    .unwrap_or(false)
+                    || op
+                        .recipient_position
+                        .as_deref()
+                        .map(|position| normalize_key(position).contains(key))
+                        .unwrap_or(false)
+                    || phone_matches(op.recipient_phone.as_deref(), key);
                 let note_match = op
                     .note
                     .as_deref()
@@ -793,6 +998,9 @@ mod tests {
                 category_name: category.into(),
                 initial_quantity: qty,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -827,22 +1035,59 @@ mod tests {
     }
 
     #[test]
-    fn create_item_rejects_duplicate_invalid_quantity_and_long_name() {
+    fn create_item_upserts_existing_and_validates_quantity_name() {
         let mut conn = open_memory();
-        item(&mut conn, "A5 Journal", "Journals", 1);
-        let dup = create_item(
+        let existing = item(&mut conn, "A5 Journal", "Journals", 10);
+        let upserted = create_item(
             &mut conn,
             CreateItemInput {
                 name: " a5   journal ".into(),
-                category_name: "Other".into(),
+                category_name: "Booklets".into(),
                 initial_quantity: 2,
                 image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
         )
-        .unwrap_err();
-        assert_eq!(dup.code, "duplicate");
+        .unwrap();
+        assert_eq!(upserted.id, existing.id);
+        assert_eq!(upserted.name, "A5 Journal");
+        assert_eq!(upserted.category_name, "Booklets");
+        assert_eq!(upserted.current_balance, 12);
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.total, 1);
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 2);
+        let latest = &journal.items[0];
+        assert_eq!(latest.lines[0].item_name, "A5 Journal");
+        assert_eq!(latest.lines[0].category_name, "Booklets");
+        let old = journal.items.iter().find(|op| op.id != latest.id).unwrap();
+        assert_eq!(old.lines[0].category_name, "Journals");
+
+        let zero = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "A5 Journal".into(),
+                category_name: "Posters".into(),
+                initial_quantity: 0,
+                image_source_path: None,
+                supplier_name: Some("Ignored".into()),
+                supplier_phone: Some("not-a-phone".into()),
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(zero.current_balance, 12);
+        assert_eq!(zero.category_name, "Posters");
+        assert_eq!(zero.last_supplier_name, None);
+        let supplier_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM suppliers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(supplier_count, 0);
+
         let bad_qty = create_item(
             &mut conn,
             CreateItemInput {
@@ -850,6 +1095,8 @@ mod tests {
                 category_name: "Other".into(),
                 initial_quantity: -1,
                 image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -864,6 +1111,8 @@ mod tests {
                 category_name: "Other".into(),
                 initial_quantity: 0,
                 image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -884,6 +1133,9 @@ mod tests {
                 category_name: "Journals".into(),
                 initial_quantity: 10,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             &images_dir,
             Lang::En,
@@ -988,31 +1240,99 @@ mod tests {
     }
 
     #[test]
-    fn create_item_cleans_up_new_image_on_duplicate_failure() {
+    fn create_item_cleans_up_new_image_on_transaction_failure() {
         let dir = temp_test_dir("queries-cleanup");
         let images_dir = dir.join("images");
         let src = dir.join("pic.png");
         let img: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_pixel(16, 16, Rgb([1, 2, 3]));
         img.save_with_format(&src, ImageFormat::Png).unwrap();
         let mut conn = open_memory();
-        item(&mut conn, "A5", "Journals", 1);
+        conn.execute_batch(
+            "CREATE TRIGGER fail_item_insert BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
         let err = create_item(
             &mut conn,
             CreateItemInput {
-                name: "a5".into(),
+                name: "A5".into(),
                 category_name: "Journals".into(),
                 initial_quantity: 2,
                 image_source_path: Some(src.to_string_lossy().to_string()),
+                supplier_name: None,
+                supplier_phone: None,
             },
             &images_dir,
             Lang::En,
         )
         .unwrap_err();
-        assert_eq!(err.code, "duplicate");
+        assert_eq!(err.code, "db_error");
         let count = std::fs::read_dir(&images_dir)
             .map(|d| d.count())
             .unwrap_or(0);
         assert_eq!(count, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn create_item_upsert_preserves_or_replaces_cover_image() {
+        let dir = temp_test_dir("queries-upsert-image");
+        let images_dir = dir.join("images");
+        let src1 = dir.join("pic1.png");
+        let src2 = dir.join("pic2.png");
+        let img: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_pixel(16, 16, Rgb([1, 2, 3]));
+        img.save_with_format(&src1, ImageFormat::Png).unwrap();
+        let img2: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_pixel(16, 16, Rgb([9, 8, 7]));
+        img2.save_with_format(&src2, ImageFormat::Png).unwrap();
+        let mut conn = open_memory();
+        let created = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "A5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 1,
+                image_source_path: Some(src1.to_string_lossy().to_string()),
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            &images_dir,
+            Lang::En,
+        )
+        .unwrap();
+        let first = created.image_file.clone().unwrap();
+        let preserved = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "a5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 1,
+                image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            &images_dir,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(preserved.image_file.as_deref(), Some(first.as_str()));
+        assert!(Path::new(&first).exists());
+        let replaced = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "A5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 1,
+                image_source_path: Some(src2.to_string_lossy().to_string()),
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            &images_dir,
+            Lang::En,
+        )
+        .unwrap();
+        let second = replaced.image_file.unwrap();
+        assert_ne!(first, second);
+        assert!(!Path::new(&first).exists());
+        assert!(Path::new(&second).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1031,6 +1351,9 @@ mod tests {
                 category_name: "Journals".into(),
                 initial_quantity: 5,
                 image_source_path: Some(src.to_string_lossy().to_string()),
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             &images_dir,
             Lang::En,
@@ -1128,6 +1451,9 @@ mod tests {
                 quantity: 5,
                 occurred_at: past(),
                 note: Some("  delivery  ".into()),
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )
@@ -1148,6 +1474,9 @@ mod tests {
                 recipient_name: " Marketing Dept ".into(),
                 occurred_at: past(),
                 note: Some("event".into()),
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1177,6 +1506,9 @@ mod tests {
                 recipient_name: "marketing dept".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1190,6 +1522,408 @@ mod tests {
         .unwrap();
         assert_eq!(recipients.len(), 1);
         assert_eq!(recipients[0].usage_count, 2);
+    }
+
+    #[test]
+    fn supplier_metadata_create_replenish_prefill_and_clear() {
+        let mut conn = open_memory();
+        let created = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "A5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 5,
+                image_source_path: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("0501234567".into()),
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(created.last_supplier_name.as_deref(), Some("PaperCo"));
+        assert_eq!(
+            created.last_supplier_phone.as_deref(),
+            Some("+994 50 123 45 67")
+        );
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(
+            journal.items[0].lines[0].supplier_name.as_deref(),
+            Some("PaperCo")
+        );
+        assert_eq!(
+            journal.items[0].lines[0].supplier_phone.as_deref(),
+            Some("+994 50 123 45 67")
+        );
+
+        let tracked = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "B5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 0,
+                image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        let other = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 2,
+                occurred_at: past(),
+                note: None,
+                supplier_name: Some("OtherCo".into()),
+                supplier_phone: Some("+994 55 111 22 33".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(other.lines[0].supplier_name.as_deref(), Some("OtherCo"));
+        assert_eq!(
+            other.lines[0].supplier_phone.as_deref(),
+            Some("+994 55 111 22 33")
+        );
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.total, 2);
+        let tracked_row = stock.items.iter().find(|r| r.id == tracked.id).unwrap();
+        assert_eq!(tracked_row.last_supplier_name.as_deref(), Some("OtherCo"));
+        assert_eq!(
+            tracked_row.last_supplier_phone.as_deref(),
+            Some("+994 55 111 22 33")
+        );
+
+        // An older occurred_at entry inserted later must not become the last supplier.
+        let old_entry = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 1,
+                occurred_at: "2025-01-01T10:30:00".into(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(old_entry.lines[0].supplier_name.as_deref(), Some("PaperCo"));
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        let tracked_row = stock.items.iter().find(|r| r.id == tracked.id).unwrap();
+        assert_eq!(tracked_row.last_supplier_name.as_deref(), Some("OtherCo"));
+
+        // Null preserves supplier phone; empty string clears it.
+        let preserved = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 1,
+                occurred_at: "2025-03-01T10:30:00".into(),
+                note: None,
+                supplier_name: Some("paperco".into()),
+                supplier_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(
+            preserved.lines[0].supplier_phone.as_deref(),
+            Some("+994 50 123 45 67")
+        );
+        assert_eq!(preserved.lines[0].supplier_name.as_deref(), Some("PaperCo"));
+        let cleared = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 1,
+                occurred_at: "2025-04-01T10:30:00".into(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(cleared.lines[0].supplier_phone, None);
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        let tracked_row = stock.items.iter().find(|r| r.id == tracked.id).unwrap();
+        assert_eq!(tracked_row.last_supplier_name.as_deref(), Some("PaperCo"));
+        assert_eq!(tracked_row.last_supplier_phone, None);
+
+        let bad = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 1,
+                occurred_at: "2025-05-01T10:30:00".into(),
+                note: None,
+                supplier_name: None,
+                supplier_phone: Some("+994 50 123 45 67".into()),
+            },
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(bad.code, "validation");
+        let invalid = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: tracked.id,
+                quantity: 1,
+                occurred_at: "2025-05-01T10:30:00".into(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("123".into()),
+            },
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code, "validation");
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        let tracked_row = stock.items.iter().find(|r| r.id == tracked.id).unwrap();
+        assert_eq!(tracked_row.current_balance, 5);
+    }
+
+    #[test]
+    fn supplier_phone_without_name_rejected_and_zero_quantity_ignores_supplier() {
+        let mut conn = open_memory();
+        let bad = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "Bad".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 2,
+                image_source_path: None,
+                supplier_name: None,
+                supplier_phone: Some("+994 50 123 45 67".into()),
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(bad.code, "validation");
+        let zero = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "Zero".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 0,
+                image_source_path: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("not-a-phone".into()),
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(zero.current_balance, 0);
+        let zero_phone_only = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "Zero two".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 0,
+                image_source_path: None,
+                supplier_name: None,
+                supplier_phone: Some("+994 50 123 45 67".into()),
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(zero_phone_only.current_balance, 0);
+        let suppliers: i64 = conn
+            .query_row("SELECT COUNT(*) FROM suppliers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(suppliers, 0);
+        let ops = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(ops.total, 0);
+    }
+
+    #[test]
+    fn issue_recipient_metadata_snapshots_preserve_clear_and_rollback() {
+        let mut conn = open_memory();
+        let a = item(&mut conn, "A5", "Journals", 10);
+        let first = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 1,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: Some("Manager".into()),
+                recipient_phone: Some("0501234567".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(first.recipient_position.as_deref(), Some("Manager"));
+        assert_eq!(first.recipient_phone.as_deref(), Some("+994 50 123 45 67"));
+        let rows = crate::dictionaries::list_dictionary(
+            &conn,
+            crate::models::DictKind::Recipient,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(rows[0].position.as_deref(), Some("Manager"));
+        assert_eq!(rows[0].contact_phone.as_deref(), Some("+994 50 123 45 67"));
+
+        let preserved = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 1,
+                }],
+                recipient_name: "marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: None,
+                recipient_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(preserved.recipient_name.as_deref(), Some("Marketing"));
+        assert_eq!(preserved.recipient_position.as_deref(), Some("Manager"));
+        assert_eq!(
+            preserved.recipient_phone.as_deref(),
+            Some("+994 50 123 45 67")
+        );
+
+        let cleared = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 1,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: Some("".into()),
+                recipient_phone: Some("".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(cleared.recipient_position, None);
+        assert_eq!(cleared.recipient_phone, None);
+        let rows = crate::dictionaries::list_dictionary(
+            &conn,
+            crate::models::DictKind::Recipient,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(rows[0].position, None);
+        assert_eq!(rows[0].contact_phone, None);
+
+        let before = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        let bad = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 99,
+                }],
+                recipient_name: "New Rec".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: Some("Director".into()),
+                recipient_phone: Some("0559876543".into()),
+            },
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(bad.code, "insufficient_stock");
+        let rows = crate::dictionaries::list_dictionary(
+            &conn,
+            crate::models::DictKind::Recipient,
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        let after = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(
+            after.items[0].current_balance,
+            before.items[0].current_balance
+        );
+        let invalid = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 1,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: None,
+                recipient_phone: Some("123".into()),
+            },
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code, "validation");
+    }
+
+    #[test]
+    fn journal_search_matches_supplier_recipient_metadata_and_phone_digits() {
+        let mut conn = open_memory();
+        let a = item(&mut conn, "A5", "Journals", 10);
+        replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: a.id,
+                quantity: 2,
+                occurred_at: past(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("+994 50 123 45 67".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 1,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: Some("Manager".into()),
+                recipient_phone: Some("+994 55 987 65 43".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        for (query, expected_kind) in [
+            ("paperco", OperationKind::Inflow),
+            ("501234567", OperationKind::Inflow),
+            ("manager", OperationKind::Outflow),
+            ("559876543", OperationKind::Outflow),
+        ] {
+            let result = list_operations(
+                &conn,
+                &OperationFilter {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
+                Lang::En,
+            )
+            .unwrap();
+            assert_eq!(result.total, 1, "{query}");
+            assert_eq!(result.items[0].kind, expected_kind, "{query}");
+        }
     }
 
     #[test]
@@ -1207,6 +1941,9 @@ mod tests {
                 recipient_name: "R".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1222,6 +1959,9 @@ mod tests {
                 recipient_name: "R".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1237,6 +1977,9 @@ mod tests {
                 recipient_name: "R".into(),
                 occurred_at: "2999-01-01T00:00:00".into(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1258,6 +2001,9 @@ mod tests {
                 recipient_name: "R".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1270,6 +2016,9 @@ mod tests {
                 recipient_name: "R".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1315,6 +2064,9 @@ mod tests {
                 recipient_name: "New Recipient".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1365,6 +2117,9 @@ mod tests {
                 recipient_name: "New Recipient".into(),
                 occurred_at: past(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1407,6 +2162,9 @@ mod tests {
                 quantity: 20,
                 occurred_at: "2025-01-10T09:00:00".into(),
                 note: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )
@@ -1418,6 +2176,9 @@ mod tests {
                 quantity: 20,
                 occurred_at: "2025-01-11T09:00:00".into(),
                 note: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )
@@ -1432,6 +2193,9 @@ mod tests {
                 recipient_name: "Marketing 50%".into(),
                 occurred_at: "2025-02-01T10:00:00".into(),
                 note: Some("special_event".into()),
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -1446,6 +2210,9 @@ mod tests {
                 recipient_name: "Sales".into(),
                 occurred_at: "2025-02-03T23:59:59".into(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )

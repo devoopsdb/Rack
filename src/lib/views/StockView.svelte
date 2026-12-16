@@ -185,7 +185,12 @@
     modal = { type: "issue", itemIds: ids };
   }
 
-  function handleItemSaved(messageKey: "itemModalAddedToast" | "itemModalSavedToast") {
+  function handleItemSaved(
+    messageKey:
+      | "itemModalAddedToast"
+      | "itemModalSavedToast"
+      | "itemModalQuantityAddedToast",
+  ) {
     modal = null;
     onnotify(t(messageKey), "success");
     void loadStock();
@@ -402,22 +407,22 @@
                   <div class="row-actions">
                     <button
                       type="button"
+                      class="icon-btn"
+                      aria-label={`${t("commonReplenish")} ${item.name}`}
+                      title={t("commonReplenish")}
+                      onclick={() => (modal = { type: "replenish", item })}
+                    >
+                      <Icon name="plus" size={16} />
+                    </button>
+                    <button
+                      type="button"
                       class="icon-btn primary"
                       aria-label={`${t("commonIssue")} ${item.name}`}
                       title={item.current_balance <= 0 ? t("stockIssueDisabled") : t("commonIssue")}
                       disabled={item.current_balance <= 0}
                       onclick={() => openIssue(item)}
                     >
-                      <Icon name="issue" size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      aria-label={`${t("commonReplenish")} ${item.name}`}
-                      title={t("commonReplenish")}
-                      onclick={() => (modal = { type: "replenish", item })}
-                    >
-                      <Icon name="replenish" size={16} />
+                      <Icon name="minus" size={16} />
                     </button>
                     <button
                       type="button"

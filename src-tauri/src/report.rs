@@ -408,6 +408,9 @@ mod tests {
                 category_name: category.into(),
                 initial_quantity: qty,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -427,6 +430,9 @@ mod tests {
                 recipient_name: recipient.into(),
                 occurred_at: at.into(),
                 note: None,
+
+                recipient_position: None,
+                recipient_phone: None,
             },
             Lang::En,
         )
@@ -500,6 +506,9 @@ mod tests {
                 quantity: 5,
                 occurred_at: today_at(2),
                 note: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )
@@ -581,6 +590,9 @@ mod tests {
                 quantity: 10,
                 occurred_at: "2025-02-01T10:00:00".into(),
                 note: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )
@@ -592,6 +604,9 @@ mod tests {
                 quantity: 5,
                 occurred_at: "2025-02-02T11:00:00".into(),
                 note: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Lang::En,
         )

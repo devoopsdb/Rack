@@ -1,11 +1,21 @@
 <script lang="ts">
+  import type { AutocompleteOption } from "../autocomplete";
+  import { toAutocompleteOptions } from "../autocomplete";
+  import { foldKey } from "../sort";
+
   interface Props {
     id?: string;
     value?: string;
     placeholder?: string;
     ariaLabel?: string;
     invalid?: boolean;
-    fetchSuggestions: (query: string) => Promise<string[]>;
+    fetchSuggestions?: (query: string) => Promise<string[]>;
+    fetchOptions?: (query: string) => Promise<AutocompleteOption[]>;
+    onSelect?: (option: AutocompleteOption) => void;
+    onExactMatchChange?: (option: AutocompleteOption | null) => void;
+    onPendingChange?: (pending: boolean) => void;
+    loadingText?: string;
+    emptyText?: string;
     debounceMs?: number;
   }
 
@@ -16,85 +26,142 @@
     ariaLabel = "",
     invalid = false,
     fetchSuggestions,
+    fetchOptions,
+    onSelect,
+    onExactMatchChange,
+    onPendingChange,
+    loadingText = "",
+    emptyText = "",
     debounceMs = 250,
   }: Props = $props();
 
   const listId = $derived(`${id}-list`);
-  let suggestions = $state<string[]>([]);
+  let options = $state<AutocompleteOption[]>([]);
   let open = $state(false);
+  let loading = $state(false);
   let activeIndex = $state(-1);
   let error = $state("");
   let root = $state<HTMLDivElement | null>(null);
   let requestId = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastQuery = $state("");
+
+  async function fetchRaw(query: string): Promise<AutocompleteOption[]> {
+    if (fetchOptions) {
+      return fetchOptions(query);
+    }
+    if (fetchSuggestions) {
+      return toAutocompleteOptions(await fetchSuggestions(query));
+    }
+    return [];
+  }
+
+  async function load(query: string) {
+    const current = ++requestId;
+    loading = true;
+    onPendingChange?.(true);
+    try {
+      const result = await fetchRaw(query);
+      if (current !== requestId) {
+        return;
+      }
+      options = result;
+      loading = false;
+      open = result.length > 0 || query.trim().length > 0;
+      activeIndex = result.length > 0 ? 0 : -1;
+      error = "";
+      const exact =
+        result.find((option) => foldKey(option.value) === foldKey(query)) ?? null;
+      onExactMatchChange?.(query.trim().length > 0 ? exact : null);
+      onPendingChange?.(false);
+    } catch (err) {
+      if (current !== requestId) {
+        return;
+      }
+      options = [];
+      loading = false;
+      open = false;
+      activeIndex = -1;
+      error = err instanceof Error ? err.message : String(err);
+      onExactMatchChange?.(null);
+      onPendingChange?.(false);
+    }
+  }
 
   function schedule(query: string) {
     if (timer) {
       clearTimeout(timer);
     }
+    lastQuery = query;
+    loading = true;
+    open = true;
+    onPendingChange?.(true);
     timer = setTimeout(() => {
       void load(query);
     }, debounceMs);
   }
 
-  async function load(query: string) {
-    const current = ++requestId;
-    try {
-      const result = await fetchSuggestions(query);
-      if (current !== requestId) {
-        return;
-      }
-      suggestions = result;
-      open = result.length > 0;
-      activeIndex = result.length > 0 ? 0 : -1;
-      error = "";
-    } catch (err) {
-      if (current !== requestId) {
-        return;
-      }
-      suggestions = [];
-      open = false;
-      activeIndex = -1;
-      error = err instanceof Error ? err.message : String(err);
+  function triggerLoad(query: string) {
+    if (timer) {
+      clearTimeout(timer);
     }
+    lastQuery = query;
+    loading = true;
+    open = true;
+    void load(query);
   }
 
-  function choose(option: string) {
-    value = option;
-    suggestions = [];
+  function choose(option: AutocompleteOption) {
+    value = option.value;
+    options = [];
     open = false;
+    loading = false;
     activeIndex = -1;
     error = "";
+    onSelect?.(option);
   }
 
   function onInput(event: Event) {
     const target = event.currentTarget as HTMLInputElement;
     value = target.value;
+    lastQuery = value;
     error = "";
     schedule(value);
+  }
+
+  function onFocus() {
+    lastQuery = value;
+    triggerLoad(value);
+  }
+
+  function onClick() {
+    if (!open && !loading) {
+      lastQuery = value;
+      triggerLoad(value);
+    }
   }
 
   function onKeydown(event: KeyboardEvent) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (!open && suggestions.length > 0) {
+      if (!open) {
         open = true;
       }
-      if (suggestions.length > 0) {
-        activeIndex = (activeIndex + 1) % suggestions.length;
+      if (options.length > 0) {
+        activeIndex = (activeIndex + 1) % options.length;
       }
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (suggestions.length > 0) {
-        activeIndex = (activeIndex - 1 + suggestions.length) % suggestions.length;
+      if (options.length > 0) {
+        activeIndex = (activeIndex - 1 + options.length) % options.length;
       }
       return;
     }
-    if (event.key === "Enter" && open && activeIndex >= 0) {
+    if (event.key === "Enter" && open && activeIndex >= 0 && options[activeIndex]) {
       event.preventDefault();
-      choose(suggestions[activeIndex]);
+      choose(options[activeIndex]);
       return;
     }
     if (event.key === "Escape") {
@@ -143,27 +210,39 @@
     aria-controls={listId}
     aria-activedescendant={open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
     aria-invalid={invalid || Boolean(error)}
+    aria-busy={loading}
     {placeholder}
     {value}
     oninput={onInput}
+    onfocus={onFocus}
+    onclick={onClick}
     onkeydown={onKeydown}
   />
-  {#if open && suggestions.length > 0}
+  {#if open}
     <ul class="autocomplete-list" id={listId} role="listbox">
-      {#each suggestions as option, index (option)}
-        <li
-          id={`${listId}-${index}`}
-          role="option"
-          aria-selected={index === activeIndex}
-          class:active={index === activeIndex}
-          onmousedown={(event) => {
-            event.preventDefault();
-            choose(option);
-          }}
-        >
-          {option}
-        </li>
-      {/each}
+      {#if loading && loadingText}
+        <li class="autocomplete-status" role="status">{loadingText}</li>
+      {:else if options.length > 0}
+        {#each options as option, index (option.value)}
+          <li
+            id={`${listId}-${index}`}
+            role="option"
+            aria-selected={index === activeIndex}
+            class:active={index === activeIndex}
+            onmousedown={(event) => {
+              event.preventDefault();
+              choose(option);
+            }}
+          >
+            <span>{option.label ?? option.value}</span>
+            {#if option.hint}
+              <span class="autocomplete-hint">{option.hint}</span>
+            {/if}
+          </li>
+        {/each}
+      {:else if emptyText && lastQuery.trim().length > 0}
+        <li class="autocomplete-status" role="status">{emptyText}</li>
+      {/if}
     </ul>
   {/if}
   {#if error}

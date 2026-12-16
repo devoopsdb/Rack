@@ -14,8 +14,13 @@
 
   let { active = true, onnotify = () => {} }: Props = $props();
 
-  let categories = $state<DictionaryRow[]>([]);
-  let recipients = $state<DictionaryRow[]>([]);
+  const kinds: DictKind[] = ["category", "item", "recipient", "supplier"];
+
+  function emptyRows(): Record<DictKind, DictionaryRow[]> {
+    return { category: [], item: [], recipient: [], supplier: [] };
+  }
+
+  let rowsByKind = $state<Record<DictKind, DictionaryRow[]>>(emptyRows());
   let loading = $state(true);
   let activeKind = $state<DictKind>("category");
   let showAllOpen = $state(false);
@@ -25,12 +30,12 @@
   async function load() {
     loading = true;
     try {
-      const [categoryRows, recipientRows] = await Promise.all([
-        listDictionary("category"),
-        listDictionary("recipient"),
-      ]);
-      categories = categoryRows;
-      recipients = recipientRows;
+      const results = await Promise.all(kinds.map((kind) => listDictionary(kind)));
+      const next = emptyRows();
+      kinds.forEach((kind, index) => {
+        next[kind] = results[index];
+      });
+      rowsByKind = next;
     } catch (err) {
       onnotify(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -51,14 +56,20 @@
     }
   }
 
-  function rowsFor(kind: DictKind): DictionaryRow[] {
-    return kind === "category" ? categories : recipients;
+  function labelFor(kind: DictKind): string {
+    if (kind === "category") return t("dictCategories");
+    if (kind === "item") return t("dictItems");
+    if (kind === "recipient") return t("dictRecipients");
+    return t("dictSuppliers");
   }
 
-  const activeRows = $derived(rowsFor(activeKind));
+  const activeRows = $derived(rowsByKind[activeKind]);
   const preview = $derived(activeRows.slice(0, 5));
 
   function requestDelete(kind: DictKind, row: DictionaryRow) {
+    if (kind === "item") {
+      return;
+    }
     pendingDelete = { kind, row };
   }
 
@@ -92,22 +103,16 @@
   <section class="card dictionary-panel">
     <header class="dictionary-panel-header">
       <div class="segmented" role="group" aria-label={t("dictionariesTitle")}>
-        <button
-          type="button"
-          class:active={activeKind === "category"}
-          aria-pressed={activeKind === "category"}
-          onclick={() => (activeKind = "category")}
-        >
-          {t("dictCategories")}
-        </button>
-        <button
-          type="button"
-          class:active={activeKind === "recipient"}
-          aria-pressed={activeKind === "recipient"}
-          onclick={() => (activeKind = "recipient")}
-        >
-          {t("dictRecipients")}
-        </button>
+        {#each kinds as kind (kind)}
+          <button
+            type="button"
+            class:active={activeKind === kind}
+            aria-pressed={activeKind === kind}
+            onclick={() => (activeKind = kind)}
+          >
+            {labelFor(kind)}
+          </button>
+        {/each}
       </div>
       {#if activeRows.length > 5}
         <button
@@ -143,7 +148,7 @@
 {#if showAllOpen}
   <DictionaryListModal
     kind={activeKind}
-    title={activeKind === "category" ? t("dictCategories") : t("dictRecipients")}
+    title={labelFor(activeKind)}
     rows={activeRows}
     onclose={() => (showAllOpen = false)}
     onrefresh={refresh}

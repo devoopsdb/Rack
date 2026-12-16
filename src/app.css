@@ -1,3 +1,8 @@
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+
 :root {
   --canvas: #f4f6fb;
   --surface: #ffffff;
@@ -326,6 +331,42 @@ textarea:focus-visible,
 
 .form-grid .field {
   min-width: 0;
+}
+
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-section + .form-section {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.form-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.optional-label {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+}
+
+.summary-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 .modal-footer {
@@ -1053,7 +1094,15 @@ textarea:focus-visible,
 }
 
 .modal-card .modal-footer {
-  padding-top: 4px;
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin: 4px -26px -26px;
+  padding: 14px 26px 20px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom-left-radius: 22px;
+  border-bottom-right-radius: 22px;
 }
 
 .confirm-message {
@@ -1166,6 +1215,25 @@ textarea:focus-visible,
   gap: 8px;
 }
 
+.journal-line-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.line-supplier,
+.recipient-meta {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.recipient-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+}
+
 .item-summary {
   display: flex;
   align-items: center;
@@ -1261,6 +1329,9 @@ textarea:focus-visible,
 }
 
 .autocomplete-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: 8px 10px;
   border-radius: 8px;
   font-size: 14px;
@@ -1271,6 +1342,31 @@ textarea:focus-visible,
 .autocomplete-list li.active {
   background: var(--action-soft);
   color: var(--action);
+}
+
+.autocomplete-hint,
+.autocomplete-status {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.autocomplete-list li.autocomplete-status {
+  cursor: default;
+}
+
+.autocomplete-list li.autocomplete-status:hover {
+  background: transparent;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-grid .span-2 {
+    grid-column: span 1;
+  }
 }
 
 /* Date/time controls */

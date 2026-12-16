@@ -44,6 +44,8 @@ function makeItem(overrides: Partial<StockItem> = {}): StockItem {
     status: "in_stock",
     created_at: "2026-12-01T10:00:00",
     updated_at: "2026-12-01T10:00:00",
+    last_supplier_name: null,
+    last_supplier_phone: null,
     ...overrides,
   };
 }
@@ -186,6 +188,27 @@ describe("StockView", () => {
     await waitFor(() => expect(screen.getByText("No items yet")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Add first item" })).toBeTruthy();
   });
+
+  it("should use plus for replenish and minus for issue row actions", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "list_dictionary") {
+        return [];
+      }
+      if (command === "list_stock") {
+        return makeStockResponse();
+      }
+      return null;
+    });
+    render(StockView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("A5 Journal")).toBeTruthy());
+    const replenish = screen.getByRole("button", { name: "Replenish A5 Journal" });
+    const issue = screen.getByRole("button", { name: "Issue A5 Journal" });
+    expect(replenish.innerHTML).toContain("M12 5v14M5 12h14");
+    expect(issue.innerHTML).toContain("M5 12h14");
+    const zeroIssue = screen.getByRole("button", { name: "Issue Poster" }) as HTMLButtonElement;
+    expect(zeroIssue.disabled).toBe(true);
+    expect(zeroIssue.innerHTML).toContain("M5 12h14");
+  });
 });
 
 describe("JournalView", () => {
@@ -194,8 +217,19 @@ describe("JournalView", () => {
     kind: "inflow" as const,
     occurred_at: "2026-12-16T14:05:30",
     recipient_name: null,
+    recipient_position: null,
+    recipient_phone: null,
     note: null,
-    lines: [{ item_id: 1, item_name: "A5 Journal", category_name: "Journals", quantity: 5 }],
+    lines: [
+      {
+        item_id: 1,
+        item_name: "A5 Journal",
+        category_name: "Journals",
+        quantity: 5,
+        supplier_name: "PaperCo",
+        supplier_phone: "+994 50 123 45 67",
+      },
+    ],
     total_quantity: 5,
     created_at: "2026-12-16T14:05:30",
   };
@@ -204,8 +238,19 @@ describe("JournalView", () => {
     kind: "outflow" as const,
     occurred_at: "2026-12-15T09:15:00",
     recipient_name: "Marketing",
+    recipient_position: "Manager",
+    recipient_phone: "+994 55 987 65 43",
     note: "event",
-    lines: [{ item_id: 1, item_name: "A5 Journal", category_name: "Journals", quantity: 3 }],
+    lines: [
+      {
+        item_id: 1,
+        item_name: "A5 Journal",
+        category_name: "Journals",
+        quantity: 3,
+        supplier_name: null,
+        supplier_phone: null,
+      },
+    ],
     total_quantity: 3,
     created_at: "2026-12-15T09:15:00",
   };
@@ -231,6 +276,11 @@ describe("JournalView", () => {
     expect(container.querySelector(".type-badge.type-outflow")).toBeTruthy();
     expect(screen.getByText("14:05")).toBeTruthy();
     expect(screen.getByText("A5 Journal × 5")).toBeTruthy();
+    expect(screen.getByText(/PaperCo/)).toBeTruthy();
+    expect(screen.getByText(/\+994 50 123 45 67/)).toBeTruthy();
+    expect(screen.getByText("Marketing")).toBeTruthy();
+    expect(screen.getByText("Manager")).toBeTruthy();
+    expect(screen.getByText(/\+994 55 987 65 43/)).toBeTruthy();
     expect(screen.getByText("+5")).toBeTruthy();
     expect(screen.getByText("−3")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
@@ -473,5 +523,73 @@ describe("DictionariesView", () => {
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
     expect(screen.queryByText(/Usage count:/)).toBeNull();
     expect(screen.queryByText(/Filled when/)).toBeNull();
+  });
+
+  it("should render items read-only and show recipient and supplier metadata columns", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_dictionary") {
+        if (args?.kind === "item") {
+          return [
+            {
+              id: 1,
+              name: "A5 Journal",
+              usage_count: 2,
+              created_at: "",
+              category_name: "Journals",
+              position: null,
+              contact_phone: null,
+            },
+          ];
+        }
+        if (args?.kind === "recipient") {
+          return [
+            {
+              id: 2,
+              name: "Marketing",
+              usage_count: 1,
+              created_at: "",
+              category_name: null,
+              position: "Manager",
+              contact_phone: "+994 55 987 65 43",
+            },
+          ];
+        }
+        if (args?.kind === "supplier") {
+          return [
+            {
+              id: 3,
+              name: "PaperCo",
+              usage_count: 1,
+              created_at: "",
+              category_name: null,
+              position: null,
+              contact_phone: "+994 50 123 45 67",
+            },
+          ];
+        }
+        return [];
+      }
+      return null;
+    });
+    render(DictionariesView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Items" })).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Items" }));
+    await waitFor(() => expect(screen.getByText("A5 Journal")).toBeTruthy());
+    expect(screen.getByText("Category")).toBeTruthy();
+    expect(screen.getByText("Journals")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rename entry A5 Journal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete entry A5 Journal" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Recipients" }));
+    await waitFor(() => expect(screen.getByText("Marketing")).toBeTruthy());
+    expect(screen.getByText("Position")).toBeTruthy();
+    expect(screen.getByText("Manager")).toBeTruthy();
+    expect(screen.getByText("+994 55 987 65 43")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Suppliers" }));
+    await waitFor(() => expect(screen.getByText("PaperCo")).toBeTruthy());
+    expect(screen.getByText("Phone")).toBeTruthy();
+    expect(screen.getByText("+994 50 123 45 67")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rename entry PaperCo" })).toBeTruthy();
   });
 });

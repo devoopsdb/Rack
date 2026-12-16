@@ -5,8 +5,9 @@ use crate::i18n::Lang;
 use crate::images;
 use crate::models::{
     AppError, CreateItemInput, DictKind, DictionaryRow, ErrorCode, ExportResult, IssueInput,
-    OperationFilter, OperationListResponse, OperationRecord, ReplenishInput, ReportDateRange,
-    ReportPayload, SettingsSnapshot, StockFilter, StockItem, StockListResponse, UpdateItemInput,
+    ItemSuggestion, OperationFilter, OperationListResponse, OperationRecord, RecipientSuggestion,
+    ReplenishInput, ReportDateRange, ReportPayload, SettingsSnapshot, StockFilter, StockItem,
+    StockListResponse, SupplierSuggestion, UpdateItemInput,
 };
 use crate::queries;
 use crate::report;
@@ -181,6 +182,62 @@ pub async fn search_dictionary(
     blocking(lang, move || {
         let conn = db.lock().map_err(|_| lock_error(lang))?;
         dictionaries::search_dictionary(&conn, kind, &query, lang)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn search_items(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<ItemSuggestion>, AppError> {
+    let db = state.db.clone();
+    let lang = settings::current_lang(&state.lang);
+    blocking(lang, move || {
+        let conn = db.lock().map_err(|_| lock_error(lang))?;
+        dictionaries::search_items(&conn, &query, lang)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn search_recipients(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<RecipientSuggestion>, AppError> {
+    let db = state.db.clone();
+    let lang = settings::current_lang(&state.lang);
+    blocking(lang, move || {
+        let conn = db.lock().map_err(|_| lock_error(lang))?;
+        dictionaries::search_recipients(&conn, &query, lang)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn search_suppliers(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<SupplierSuggestion>, AppError> {
+    let db = state.db.clone();
+    let lang = settings::current_lang(&state.lang);
+    blocking(lang, move || {
+        let conn = db.lock().map_err(|_| lock_error(lang))?;
+        dictionaries::search_suppliers(&conn, &query, lang)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn search_positions(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<String>, AppError> {
+    let db = state.db.clone();
+    let lang = settings::current_lang(&state.lang);
+    blocking(lang, move || {
+        let conn = db.lock().map_err(|_| lock_error(lang))?;
+        dictionaries::search_positions(&conn, &query, lang)
     })
     .await
 }

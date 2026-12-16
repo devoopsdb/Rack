@@ -7,9 +7,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-pub const SCHEMA_VERSION: i64 = 1;
-pub const MIGRATIONS: &[(i64, &str)] = &[];
+pub const SCHEMA_VERSION: i64 = 2;
 pub const BACKUP_KEEP: usize = 5;
+
+const MIGRATION_1_TO_2: &str = r#"
+CREATE TABLE suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE,
+    contact_phone TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
+);
+ALTER TABLE recipients ADD COLUMN position TEXT;
+ALTER TABLE recipients ADD COLUMN contact_phone TEXT;
+ALTER TABLE operations ADD COLUMN recipient_position_snapshot TEXT;
+ALTER TABLE operations ADD COLUMN recipient_phone_snapshot TEXT;
+ALTER TABLE operation_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id) ON DELETE RESTRICT;
+ALTER TABLE operation_lines ADD COLUMN supplier_name_snapshot TEXT;
+ALTER TABLE operation_lines ADD COLUMN supplier_phone_snapshot TEXT;
+CREATE INDEX idx_operation_lines_supplier_id ON operation_lines(supplier_id);
+"#;
+
+pub const MIGRATIONS: &[(i64, &str)] = &[(2, MIGRATION_1_TO_2)];
 
 pub const SCHEMA_SQL: &str = r#"
 CREATE TABLE categories (
@@ -23,6 +42,16 @@ CREATE TABLE recipients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     name_norm TEXT NOT NULL UNIQUE,
+    position TEXT,
+    contact_phone TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
+);
+
+CREATE TABLE suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE,
+    contact_phone TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
 );
 
@@ -43,6 +72,8 @@ CREATE TABLE operations (
     occurred_at TEXT NOT NULL,
     recipient_id INTEGER REFERENCES recipients(id) ON DELETE RESTRICT,
     recipient_name_snapshot TEXT,
+    recipient_position_snapshot TEXT,
+    recipient_phone_snapshot TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
     CHECK (kind = 'inflow' OR (recipient_id IS NOT NULL AND recipient_name_snapshot IS NOT NULL))
@@ -54,6 +85,9 @@ CREATE TABLE operation_lines (
     item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
     item_name_snapshot TEXT NOT NULL,
     category_name_snapshot TEXT NOT NULL,
+    supplier_id INTEGER REFERENCES suppliers(id) ON DELETE RESTRICT,
+    supplier_name_snapshot TEXT,
+    supplier_phone_snapshot TEXT,
     quantity INTEGER NOT NULL CHECK (quantity > 0)
 );
 
@@ -63,6 +97,7 @@ CREATE INDEX idx_operations_kind_occurred ON operations(kind, occurred_at);
 CREATE INDEX idx_operations_recipient_id ON operations(recipient_id);
 CREATE INDEX idx_operation_lines_operation_id ON operation_lines(operation_id);
 CREATE INDEX idx_operation_lines_item_id ON operation_lines(item_id);
+CREATE INDEX idx_operation_lines_supplier_id ON operation_lines(supplier_id);
 "#;
 
 #[derive(Debug, Clone)]
@@ -308,7 +343,7 @@ fn backups_len_for_removal(dir: &Path, keep: usize) -> usize {
 }
 
 pub fn recompute_norms(conn: &Connection) {
-    for table in ["categories", "recipients", "items"] {
+    for table in ["categories", "recipients", "suppliers", "items"] {
         let mut stmt = match conn.prepare(&format!(
             "SELECT id, name, name_norm FROM {table} ORDER BY id"
         )) {
@@ -350,6 +385,62 @@ mod tests {
     use super::*;
     use crate::test_util::temp_test_dir;
 
+    const V1_SCHEMA_SQL: &str = r#"
+CREATE TABLE categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
+);
+CREATE TABLE recipients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
+);
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_norm TEXT NOT NULL UNIQUE,
+    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+    image_file TEXT,
+    current_balance INTEGER NOT NULL DEFAULT 0 CHECK (current_balance >= 0),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'))
+);
+CREATE TABLE operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('inflow', 'outflow')),
+    occurred_at TEXT NOT NULL,
+    recipient_id INTEGER REFERENCES recipients(id) ON DELETE RESTRICT,
+    recipient_name_snapshot TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
+    CHECK (kind = 'inflow' OR (recipient_id IS NOT NULL AND recipient_name_snapshot IS NOT NULL))
+);
+CREATE TABLE operation_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    operation_id INTEGER NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+    item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    item_name_snapshot TEXT NOT NULL,
+    category_name_snapshot TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0)
+);
+CREATE INDEX idx_items_category_id ON items(category_id);
+CREATE INDEX idx_operations_occurred_at ON operations(occurred_at);
+CREATE INDEX idx_operations_kind_occurred ON operations(kind, occurred_at);
+CREATE INDEX idx_operations_recipient_id ON operations(recipient_id);
+CREATE INDEX idx_operation_lines_operation_id ON operation_lines(operation_id);
+CREATE INDEX idx_operation_lines_item_id ON operation_lines(item_id);
+"#;
+
+    fn create_version_one_db(db_path: &Path) {
+        let conn = Connection::open(db_path).unwrap();
+        apply_pragmas(&conn).unwrap();
+        conn.execute_batch(V1_SCHEMA_SQL).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
     #[test]
     fn schema_creates_tables_and_indexes_and_pragmas() {
         let conn = open_memory();
@@ -367,7 +458,8 @@ mod tests {
                 "items",
                 "operation_lines",
                 "operations",
-                "recipients"
+                "recipients",
+                "suppliers"
             ]
         );
         let indexes: i64 = conn
@@ -377,13 +469,156 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(indexes, 6);
+        assert_eq!(indexes, 7);
         let foreign_keys: i64 = conn
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .unwrap();
         assert_eq!(foreign_keys, 1);
         let version = read_user_version(&conn).unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn schema_v2_party_metadata_and_supplier_restrict() {
+        let conn = open_memory();
+        conn.execute(
+            "INSERT INTO suppliers (name, name_norm, contact_phone) VALUES ('PaperCo', 'paperco', '+994 50 123 45 67')",
+            [],
+        )
+        .unwrap();
+        let supplier_id = conn.last_insert_rowid();
+        assert!(conn
+            .execute(
+                "INSERT INTO suppliers (name, name_norm) VALUES ('paperco', 'paperco')",
+                [],
+            )
+            .is_err());
+        conn.execute(
+            "INSERT INTO recipients (name, name_norm) VALUES ('Marketing', 'marketing')",
+            [],
+        )
+        .unwrap();
+        let recipient_id = conn.last_insert_rowid();
+        let (position, phone): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT position, contact_phone FROM recipients WHERE id = ?1",
+                params![recipient_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(position, None);
+        assert_eq!(phone, None);
+        conn.execute(
+            "INSERT INTO categories (name, name_norm) VALUES ('Journals', 'journals')",
+            [],
+        )
+        .unwrap();
+        let category_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO items (name, name_norm, category_id, current_balance) VALUES ('A5', 'a5', ?1, 1)",
+            params![category_id],
+        )
+        .unwrap();
+        let item_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO operations (kind, occurred_at) VALUES ('inflow', '2026-01-01T00:00:00')",
+            [],
+        )
+        .unwrap();
+        let op_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, supplier_id, supplier_name_snapshot, supplier_phone_snapshot, quantity) VALUES (?1, ?2, 'A5', 'Journals', ?3, 'PaperCo', '+994 50 123 45 67', 1)",
+            params![op_id, item_id, supplier_id],
+        )
+        .unwrap();
+        assert!(conn
+            .execute("DELETE FROM suppliers WHERE id = ?1", params![supplier_id])
+            .is_err());
+        let (name, phone): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT supplier_name_snapshot, supplier_phone_snapshot FROM operation_lines WHERE operation_id = ?1",
+                params![op_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(name.as_deref(), Some("PaperCo"));
+        assert_eq!(phone.as_deref(), Some("+994 50 123 45 67"));
+    }
+
+    #[test]
+    fn version_one_database_migrates_to_version_two_and_keeps_data() {
+        let dir = temp_test_dir("db-migrate-v2");
+        let db_path = dir.join("rack.db");
+        create_version_one_db(&db_path);
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO categories (name, name_norm) VALUES ('Journals', 'journals')",
+                [],
+            )
+            .unwrap();
+            let category_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO recipients (name, name_norm) VALUES ('Marketing', 'marketing')",
+                [],
+            )
+            .unwrap();
+            let recipient_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO items (name, name_norm, category_id, current_balance) VALUES ('A5', 'a5', ?1, 4)",
+                params![category_id],
+            )
+            .unwrap();
+            let item_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO operations (kind, occurred_at, recipient_id, recipient_name_snapshot) VALUES ('outflow', '2026-01-02T10:00:00', ?1, 'Marketing')",
+                params![recipient_id],
+            )
+            .unwrap();
+            let op_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity) VALUES (?1, ?2, 'A5', 'Journals', 2)",
+                params![op_id, item_id],
+            )
+            .unwrap();
+        }
+        let conn = open_database(&db_path, Lang::En).unwrap();
+        assert_eq!(read_user_version(&conn).unwrap(), 2);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = 'suppliers'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 1);
+        let (position, phone): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT position, contact_phone FROM recipients WHERE name = 'Marketing'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(position, None);
+        assert_eq!(phone, None);
+        let (item_name, category_name, quantity): (String, String, i64) = conn
+            .query_row(
+                "SELECT item_name_snapshot, category_name_snapshot, quantity FROM operation_lines WHERE operation_id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(item_name, "A5");
+        assert_eq!(category_name, "Journals");
+        assert_eq!(quantity, 2);
+        let backups = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("rack.backup-"))
+            .count();
+        assert_eq!(backups, 1);
+        drop(conn);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -501,8 +736,9 @@ mod tests {
     fn migration_creates_backup_and_applies_steps_in_order() {
         let dir = temp_test_dir("db-migrate");
         let db_path = dir.join("rack.db");
+        create_version_one_db(&db_path);
         {
-            let conn = open_database(&db_path, Lang::En).unwrap();
+            let conn = Connection::open(&db_path).unwrap();
             conn.execute(
                 "INSERT INTO categories (name, name_norm) VALUES ('A', 'a')",
                 [],
@@ -539,9 +775,7 @@ mod tests {
     fn migration_gap_or_failed_step_rolls_back_everything() {
         let dir = temp_test_dir("db-migrate-gap");
         let db_path = dir.join("rack.db");
-        {
-            let _conn = open_database(&db_path, Lang::En).unwrap();
-        }
+        create_version_one_db(&db_path);
         let gap = open_database_with_migrations(
             &db_path,
             Lang::En,
@@ -653,9 +887,7 @@ mod tests {
     fn backup_failure_aborts_migration() {
         let dir = temp_test_dir("db-backup-fail");
         let db_path = dir.join("rack.db");
-        {
-            let _conn = open_database(&db_path, Lang::En).unwrap();
-        }
+        create_version_one_db(&db_path);
         let err = open_database_with_failed_backup(
             &db_path,
             Lang::En,
@@ -682,8 +914,9 @@ mod tests {
     fn quick_check_failure_aborts_migration() {
         let dir = temp_test_dir("db-quick-check-fail");
         let db_path = dir.join("rack.db");
+        create_version_one_db(&db_path);
         {
-            let conn = open_database(&db_path, Lang::En).unwrap();
+            let conn = Connection::open(&db_path).unwrap();
             conn.execute_batch("BEGIN;").unwrap();
             for i in 0..400 {
                 conn.execute(

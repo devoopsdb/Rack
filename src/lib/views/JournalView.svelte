@@ -204,14 +204,22 @@
                 <td>
                   <div class="item-chips">
                     {#each op.lines as line, index (index)}
-                      <span
-                        class="line-chip"
-                        style={`--cat-color:${colorForName(line.category_name)}`}
-                        title={`${line.item_name} — ${line.category_name} × ${line.quantity}`}
-                      >
-                        <span class="chip-dot"></span>
-                        {t("journalLineChip", { name: line.item_name, qty: line.quantity })}
-                      </span>
+                      <div class="journal-line-item">
+                        <span
+                          class="line-chip"
+                          style={`--cat-color:${colorForName(line.category_name)}`}
+                          title={`${line.item_name} — ${line.category_name} × ${line.quantity}${line.supplier_name ? ` · ${line.supplier_name}` : ""}${line.supplier_phone ? ` · ${line.supplier_phone}` : ""}`}
+                        >
+                          <span class="chip-dot"></span>
+                          {t("journalLineChip", { name: line.item_name, qty: line.quantity })}
+                        </span>
+                        {#if line.supplier_name || line.supplier_phone}
+                          <span class="line-supplier">
+                            {line.supplier_name ?? "—"}{#if line.supplier_phone}
+                              {" · "}{line.supplier_phone}{/if}
+                          </span>
+                        {/if}
+                      </div>
                     {/each}
                   </div>
                 </td>
@@ -221,9 +229,17 @@
                   </span>
                 </td>
                 <td>
-                  <span class="clamp-cell" title={op.recipient_name ?? ""}>
-                    {op.recipient_name ?? "—"}
-                  </span>
+                  {#if op.recipient_name}
+                    <span class="clamp-cell" title={op.recipient_name}>
+                      {op.recipient_name}
+                    </span>
+                    <div class="recipient-meta">
+                      <span>{op.recipient_position ?? "—"}</span>
+                      <span>{op.recipient_phone ?? "—"}</span>
+                    </div>
+                  {:else}
+                    <span class="clamp-cell">—</span>
+                  {/if}
                 </td>
                 <td>
                   <span class="clamp-cell" title={op.note ?? ""}>{op.note ?? "—"}</span>

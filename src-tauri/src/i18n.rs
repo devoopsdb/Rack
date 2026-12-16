@@ -62,6 +62,7 @@ message_catalog! {
     Duplicate => ("Bu ad artıq mövcuddur", "Такое название уже существует", "This name already exists"),
     CategoryInUse => ("Kateqoriya istifadə olunur və silinə bilməz", "Категория используется и не может быть удалена", "Category is in use and cannot be deleted"),
     RecipientInUse => ("Təhvil alan istifadə olunur və silinə bilməz", "Получатель используется и не может быть удалён", "Recipient is in use and cannot be deleted"),
+    SupplierInUse => ("Təchizatçı istifadə olunur və silinə bilməz", "Поставщик используется и не может быть удалён", "Supplier is in use and cannot be deleted"),
     InsufficientStock => ("Stokda kifayət qədər məhsul yoxdur", "Недостаточно товара на складе", "Insufficient stock"),
     OutOfStock => ("Məhsul stokda yoxdur", "Товара нет в наличии", "Item is out of stock"),
     InvalidImage => ("Şəkil faylı düzgün deyil", "Недопустимый файл изображения", "Invalid image file"),
@@ -83,6 +84,8 @@ message_catalog! {
     InvalidLanguage => ("Dil düzgün deyil", "Недопустимый язык", "Invalid language"),
     NoIssueLines => ("Ən azı bir məhsul seçin", "Выберите хотя бы один товар", "Select at least one item"),
     DuplicateLine => ("Eyni məhsul təkrar seçilib", "Один и тот же товар выбран дважды", "Duplicate item line"),
+    InvalidPhone => ("Telefon nömrəsi düzgün deyil", "Некорректный номер телефона", "Invalid phone number"),
+    PhoneRequiresSupplier => ("Təchizatçı telefonu üçün əvvəlcə təchizatçı adını qeyd edin", "Укажите имя поставщика перед вводом телефона", "Enter a supplier name before entering a supplier phone"),
     DatabaseLock => ("Verilənlər bazası kilidi əlçatan deyil", "Блокировка базы данных недоступна", "Database lock is unavailable"),
     MonthJan => ("Yanvar", "Январь", "January"),
     MonthFeb => ("Fevral", "Февраль", "February"),
@@ -227,5 +230,11 @@ mod tests {
         assert_eq!(weekday_labels(Lang::Ru)[6], "Вс");
         assert_eq!(tr(Lang::Az, Key::StatusOut), "Stokda yoxdur");
         assert_eq!(tr(Lang::Az, Key::TypeOutflow), "Məxaric");
+        assert_eq!(
+            tr(Lang::En, Key::SupplierInUse),
+            "Supplier is in use and cannot be deleted"
+        );
+        assert_eq!(tr(Lang::En, Key::InvalidPhone), "Invalid phone number");
+        assert!(!tr(Lang::Az, Key::PhoneRequiresSupplier).is_empty());
     }
 }

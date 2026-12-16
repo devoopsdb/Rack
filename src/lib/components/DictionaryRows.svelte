@@ -18,7 +18,14 @@
   let rowError = $state<{ id: number; message: string } | null>(null);
   let savingId = $state<number | null>(null);
 
+  const readOnly = $derived(kind === "item");
+  const showPosition = $derived(kind === "recipient");
+  const showPhone = $derived(kind === "recipient" || kind === "supplier");
+
   function startRename(row: DictionaryRow) {
+    if (readOnly) {
+      return;
+    }
     editingId = row.id;
     editText = row.name;
     rowError = null;
@@ -31,7 +38,7 @@
   }
 
   async function saveRename(row: DictionaryRow) {
-    if (savingId === row.id) {
+    if (savingId === row.id || readOnly) {
       return;
     }
     rowError = null;
@@ -56,8 +63,19 @@
     <thead>
       <tr>
         <th scope="col">{t("dictColName")}</th>
+        {#if kind === "item"}
+          <th scope="col">{t("dictColCategory")}</th>
+        {/if}
+        {#if showPosition}
+          <th scope="col">{t("dictColPosition")}</th>
+        {/if}
+        {#if showPhone}
+          <th scope="col">{t("dictColPhone")}</th>
+        {/if}
         <th scope="col" class="numeric">{t("dictColUsage")}</th>
-        <th scope="col" class="actions-col">{t("commonActions")}</th>
+        {#if !readOnly}
+          <th scope="col" class="actions-col">{t("commonActions")}</th>
+        {/if}
       </tr>
     </thead>
     <tbody>
@@ -105,29 +123,40 @@
               {row.name}
             {/if}
           </td>
+          {#if kind === "item"}
+            <td>{row.category_name ?? "—"}</td>
+          {/if}
+          {#if showPosition}
+            <td>{row.position ?? "—"}</td>
+          {/if}
+          {#if showPhone}
+            <td>{row.contact_phone ?? "—"}</td>
+          {/if}
           <td class="numeric muted">{row.usage_count}</td>
-          <td class="actions-col">
-            <div class="row-actions">
-              <button
-                type="button"
-                class="icon-btn"
-                aria-label={`${t("dictRenameLabel")} ${row.name}`}
-                title={t("commonRename")}
-                onclick={() => startRename(row)}
-              >
-                <Icon name="edit" size={16} />
-              </button>
-              <button
-                type="button"
-                class="icon-btn danger"
-                aria-label={`${t("dictDeleteLabel")} ${row.name}`}
-                title={t("commonDelete")}
-                onclick={() => ondelete(row)}
-              >
-                <Icon name="trash" size={16} />
-              </button>
-            </div>
-          </td>
+          {#if !readOnly}
+            <td class="actions-col">
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label={`${t("dictRenameLabel")} ${row.name}`}
+                  title={t("commonRename")}
+                  onclick={() => startRename(row)}
+                >
+                  <Icon name="edit" size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn danger"
+                  aria-label={`${t("dictDeleteLabel")} ${row.name}`}
+                  title={t("commonDelete")}
+                  onclick={() => ondelete(row)}
+                >
+                  <Icon name="trash" size={16} />
+                </button>
+              </div>
+            </td>
+          {/if}
         </tr>
       {/each}
     </tbody>

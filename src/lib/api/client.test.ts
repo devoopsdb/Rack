@@ -5,6 +5,7 @@ const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { call } from "./client";
+import { searchItems, searchPositions } from "./dictionaries";
 import { listStock } from "./stock";
 import { previewImage } from "./stock";
 
@@ -40,5 +41,10 @@ describe("api client", () => {
     invokeMock.mockResolvedValue("data:image/png;base64,AA==");
     await previewImage("/tmp/a.png");
     expect(invokeMock).toHaveBeenCalledWith("preview_image", { sourcePath: "/tmp/a.png" });
+    invokeMock.mockResolvedValue([]);
+    await searchItems("a5");
+    expect(invokeMock).toHaveBeenCalledWith("search_items", { query: "a5" });
+    await searchPositions("man");
+    expect(invokeMock).toHaveBeenCalledWith("search_positions", { query: "man" });
   });
 });

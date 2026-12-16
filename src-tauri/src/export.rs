@@ -161,8 +161,12 @@ pub fn export_excel_with_today(
         "Növ",
         "Məhsul",
         "Kateqoriya",
+        "Təchizatçı",
+        "Təchizatçı telefonu",
         "Miqdar",
         "Təhvil alan",
+        "Vəzifə",
+        "Telefon",
         "Qeyd",
     ];
     for (col, header) in op_headers.iter().enumerate() {
@@ -183,6 +187,8 @@ pub fn export_excel_with_today(
             OperationKind::Outflow => type_outflow,
         };
         let recipient = op.recipient_name.as_deref().unwrap_or(em_dash);
+        let recipient_position = op.recipient_position.as_deref().unwrap_or(em_dash);
+        let recipient_phone = op.recipient_phone.as_deref().unwrap_or(em_dash);
         let note = op.note.as_deref().unwrap_or(em_dash);
         for line in &op.lines {
             op_rows += 1;
@@ -191,6 +197,8 @@ pub fn export_excel_with_today(
                 OperationKind::Inflow => line.quantity,
                 OperationKind::Outflow => -line.quantity,
             };
+            let supplier = line.supplier_name.as_deref().unwrap_or(em_dash);
+            let supplier_phone = line.supplier_phone.as_deref().unwrap_or(em_dash);
             ops_sheet
                 .write_number(row, 0, op_rows as f64)
                 .map_err(|err| map_export_error(err, lang))?;
@@ -210,33 +218,47 @@ pub fn export_excel_with_today(
                 .write_string(row, 5, &line.category_name)
                 .map_err(|err| map_export_error(err, lang))?;
             ops_sheet
-                .write_number(row, 6, signed_qty as f64)
+                .write_string(row, 6, supplier)
                 .map_err(|err| map_export_error(err, lang))?;
             ops_sheet
-                .write_string(row, 7, recipient)
+                .write_string(row, 7, supplier_phone)
                 .map_err(|err| map_export_error(err, lang))?;
             ops_sheet
-                .write_string(row, 8, note)
+                .write_number(row, 8, signed_qty as f64)
+                .map_err(|err| map_export_error(err, lang))?;
+            ops_sheet
+                .write_string(row, 9, recipient)
+                .map_err(|err| map_export_error(err, lang))?;
+            ops_sheet
+                .write_string(row, 10, recipient_position)
+                .map_err(|err| map_export_error(err, lang))?;
+            ops_sheet
+                .write_string(row, 11, recipient_phone)
+                .map_err(|err| map_export_error(err, lang))?;
+            ops_sheet
+                .write_string(row, 12, note)
                 .map_err(|err| map_export_error(err, lang))?;
         }
     }
     let ops_total_row = (op_rows + 1) as u32;
     ops_sheet
-        .write_string(ops_total_row, 5, "Cəmi")
+        .write_string(ops_total_row, 7, "Cəmi")
         .map_err(|err| map_export_error(err, lang))?;
     if op_rows > 0 {
-        let formula = format!("=SUM(G2:G{})", ops_total_row);
+        let formula = format!("=SUM(I2:I{})", ops_total_row);
         ops_sheet
-            .write_formula(ops_total_row, 6, formula.as_str())
+            .write_formula(ops_total_row, 8, formula.as_str())
             .map_err(|err| map_export_error(err, lang))?;
     } else {
         ops_sheet
-            .write_number(ops_total_row, 6, 0.0)
+            .write_number(ops_total_row, 8, 0.0)
             .map_err(|err| map_export_error(err, lang))?;
     }
     set_widths(
         ops_sheet,
-        &[6.0, 14.0, 10.0, 14.0, 28.0, 18.0, 12.0, 22.0, 30.0],
+        &[
+            6.0, 14.0, 10.0, 14.0, 28.0, 18.0, 22.0, 24.0, 12.0, 22.0, 18.0, 20.0, 30.0,
+        ],
     );
 
     // Sheet 3: Xülasə
@@ -311,6 +333,8 @@ mod tests {
                 category_name: "Journals".into(),
                 initial_quantity: 4,
                 image_source_path: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("0501234567".into()),
             },
             Path::new(""),
             Lang::En,
@@ -323,6 +347,9 @@ mod tests {
                 category_name: "Flyers".into(),
                 initial_quantity: 0,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -377,17 +404,24 @@ mod tests {
             "Tarix",
             "Vaxt",
             "Növ",
+            "Məhsul",
+            "Təchizatçı",
+            "Təchizatçı telefonu",
             "Miqdar",
             "Təhvil alan",
+            "Vəzifə",
+            "Telefon",
             "Qeyd",
         ] {
             assert!(xml.contains(header), "missing header {header}");
         }
+        assert!(xml.contains("PaperCo"));
+        assert!(xml.contains("+994 50 123 45 67"));
         assert!(xml.contains("Azalır"));
         assert!(xml.contains("Stokda yoxdur"));
         assert!(xml.contains("Mədaxil"));
         assert!(xml.contains("SUM(D2:D3)"));
-        assert!(xml.contains("SUM(G2:G2)"));
+        assert!(xml.contains("SUM(I2:I2)"));
         assert!(xml.contains("Anbar qalığı"));
         assert!(!xml.contains("Остаток"));
         let _ = fs::remove_dir_all(dir);
@@ -404,6 +438,9 @@ mod tests {
                 category_name: "Journals".into(),
                 initial_quantity: 10,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -416,6 +453,9 @@ mod tests {
                 category_name: "Posters".into(),
                 initial_quantity: 10,
                 image_source_path: None,
+
+                supplier_name: None,
+                supplier_phone: None,
             },
             Path::new(""),
             Lang::En,
@@ -437,6 +477,8 @@ mod tests {
                 recipient_name: "Marketing".into(),
                 occurred_at: "2025-01-15T10:30:00".into(),
                 note: Some("event".into()),
+                recipient_position: Some("Manager".into()),
+                recipient_phone: Some("0559876543".into()),
             },
             Lang::En,
         )
@@ -457,8 +499,10 @@ mod tests {
         assert!(xml.contains("Məxaric"));
         assert!(xml.contains("Mədaxil"));
         assert!(xml.contains("Marketing"));
+        assert!(xml.contains("Manager"));
+        assert!(xml.contains("+994 55 987 65 43"));
         assert!(xml.contains("event"));
-        assert!(xml.contains("SUM(G2:G5)"));
+        assert!(xml.contains("SUM(I2:I5)"));
         let _ = fs::remove_dir_all(dir);
     }
 

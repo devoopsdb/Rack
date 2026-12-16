@@ -25,6 +25,8 @@ export interface StockItem {
   status: StockStatus;
   created_at: string;
   updated_at: string;
+  last_supplier_name: string | null;
+  last_supplier_phone: string | null;
 }
 
 export interface StockSummary {
@@ -46,6 +48,8 @@ export interface CreateItemInput {
   category_name: string;
   initial_quantity: number;
   image_source_path?: string | null;
+  supplier_name?: string | null;
+  supplier_phone?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -60,6 +64,8 @@ export interface ReplenishInput {
   quantity: number;
   occurred_at: string;
   note?: string | null;
+  supplier_name?: string | null;
+  supplier_phone?: string | null;
 }
 
 export interface IssueLineInput {
@@ -72,6 +78,8 @@ export interface IssueInput {
   recipient_name: string;
   occurred_at: string;
   note?: string | null;
+  recipient_position?: string | null;
+  recipient_phone?: string | null;
 }
 
 export type OperationKind = "inflow" | "outflow";
@@ -81,6 +89,8 @@ export interface OperationLine {
   item_name: string;
   category_name: string;
   quantity: number;
+  supplier_name: string | null;
+  supplier_phone: string | null;
 }
 
 export interface OperationRecord {
@@ -88,6 +98,8 @@ export interface OperationRecord {
   kind: OperationKind;
   occurred_at: string;
   recipient_name: string | null;
+  recipient_position: string | null;
+  recipient_phone: string | null;
   note: string | null;
   lines: OperationLine[];
   total_quantity: number;
@@ -109,13 +121,39 @@ export interface OperationListResponse {
   total: number;
 }
 
-export type DictKind = "category" | "recipient";
+export type DictKind = "category" | "item" | "recipient" | "supplier";
 
 export interface DictionaryRow {
   id: number;
   name: string;
   usage_count: number;
   created_at: string;
+  category_name: string | null;
+  position: string | null;
+  contact_phone: string | null;
+}
+
+export interface ItemSuggestion {
+  id: number;
+  name: string;
+  category_id: number;
+  category_name: string;
+  current_balance: number;
+  last_supplier_name: string | null;
+  last_supplier_phone: string | null;
+}
+
+export interface RecipientSuggestion {
+  id: number;
+  name: string;
+  position: string | null;
+  contact_phone: string | null;
+}
+
+export interface SupplierSuggestion {
+  id: number;
+  name: string;
+  contact_phone: string | null;
 }
 
 export type SettingsState = "ok" | "missing" | "invalid";

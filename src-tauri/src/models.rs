@@ -9,6 +9,7 @@ pub enum ErrorCode {
     Duplicate,
     CategoryInUse,
     RecipientInUse,
+    SupplierInUse,
     InsufficientStock,
     OutOfStock,
     InvalidImage,
@@ -27,6 +28,7 @@ impl ErrorCode {
             Self::Duplicate => "duplicate",
             Self::CategoryInUse => "category_in_use",
             Self::RecipientInUse => "recipient_in_use",
+            Self::SupplierInUse => "supplier_in_use",
             Self::InsufficientStock => "insufficient_stock",
             Self::OutOfStock => "out_of_stock",
             Self::InvalidImage => "invalid_image",
@@ -45,6 +47,7 @@ impl ErrorCode {
             Self::Duplicate => Key::Duplicate,
             Self::CategoryInUse => Key::CategoryInUse,
             Self::RecipientInUse => Key::RecipientInUse,
+            Self::SupplierInUse => Key::SupplierInUse,
             Self::InsufficientStock => Key::InsufficientStock,
             Self::OutOfStock => Key::OutOfStock,
             Self::InvalidImage => Key::InvalidImage,
@@ -145,6 +148,8 @@ pub struct StockItem {
     pub status: StockStatus,
     pub created_at: String,
     pub updated_at: String,
+    pub last_supplier_name: Option<String>,
+    pub last_supplier_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -170,6 +175,10 @@ pub struct CreateItemInput {
     pub initial_quantity: i64,
     #[serde(default)]
     pub image_source_path: Option<String>,
+    #[serde(default)]
+    pub supplier_name: Option<String>,
+    #[serde(default)]
+    pub supplier_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,6 +198,10 @@ pub struct ReplenishInput {
     pub occurred_at: String,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub supplier_name: Option<String>,
+    #[serde(default)]
+    pub supplier_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +217,10 @@ pub struct IssueInput {
     pub occurred_at: String,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub recipient_position: Option<String>,
+    #[serde(default)]
+    pub recipient_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +236,8 @@ pub struct OperationLine {
     pub item_name: String,
     pub category_name: String,
     pub quantity: i64,
+    pub supplier_name: Option<String>,
+    pub supplier_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -227,6 +246,8 @@ pub struct OperationRecord {
     pub kind: OperationKind,
     pub occurred_at: String,
     pub recipient_name: Option<String>,
+    pub recipient_position: Option<String>,
+    pub recipient_phone: Option<String>,
     pub note: Option<String>,
     pub lines: Vec<OperationLine>,
     pub total_quantity: i64,
@@ -261,7 +282,9 @@ pub struct OperationListResponse {
 #[serde(rename_all = "lowercase")]
 pub enum DictKind {
     Category,
+    Item,
     Recipient,
+    Supplier,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,6 +293,35 @@ pub struct DictionaryRow {
     pub name: String,
     pub usage_count: i64,
     pub created_at: String,
+    pub category_name: Option<String>,
+    pub position: Option<String>,
+    pub contact_phone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemSuggestion {
+    pub id: i64,
+    pub name: String,
+    pub category_id: i64,
+    pub category_name: String,
+    pub current_balance: i64,
+    pub last_supplier_name: Option<String>,
+    pub last_supplier_phone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecipientSuggestion {
+    pub id: i64,
+    pub name: String,
+    pub position: Option<String>,
+    pub contact_phone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SupplierSuggestion {
+    pub id: i64,
+    pub name: String,
+    pub contact_phone: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,6 +452,9 @@ mod tests {
             status: StockStatus::InStock,
             created_at: "2026-12-16T10:00:00".into(),
             updated_at: "2026-12-16T10:00:00".into(),
+
+            last_supplier_name: None,
+            last_supplier_phone: None,
         };
         let value = serde_json::to_value(&item).unwrap();
         assert_eq!(value["category_id"], 2);
@@ -407,7 +462,37 @@ mod tests {
         assert_eq!(value["current_balance"], 10);
         assert_eq!(value["status"], "in_stock");
         assert!(value.get("image_file").is_some());
+        assert!(value.get("last_supplier_name").is_some());
+        assert!(value.get("last_supplier_phone").is_some());
         assert!(value.get("categoryId").is_none());
+    }
+
+    #[test]
+    fn suggestion_and_dictionary_rows_serialize_snake_case() {
+        let item = ItemSuggestion {
+            id: 1,
+            name: "A5".into(),
+            category_id: 2,
+            category_name: "Journals".into(),
+            current_balance: 4,
+            last_supplier_name: Some("PaperCo".into()),
+            last_supplier_phone: Some("+994 50 123 45 67".into()),
+        };
+        let value = serde_json::to_value(&item).unwrap();
+        assert_eq!(value["category_id"], 2);
+        assert_eq!(value["last_supplier_phone"], "+994 50 123 45 67");
+        let row = DictionaryRow {
+            id: 3,
+            name: "Marketing".into(),
+            usage_count: 1,
+            created_at: "2026-12-16T10:00:00".into(),
+            category_name: None,
+            position: Some("Manager".into()),
+            contact_phone: Some("+994 50 123 45 67".into()),
+        };
+        let value = serde_json::to_value(&row).unwrap();
+        assert_eq!(value["position"], "Manager");
+        assert_eq!(value["contact_phone"], "+994 50 123 45 67");
     }
 
     #[test]
@@ -439,15 +524,23 @@ mod tests {
                 item_name: "A5 Journal".into(),
                 category_name: "Journals".into(),
                 quantity: 3,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("+994 50 123 45 67".into()),
             }],
             total_quantity: 3,
             created_at: "2026-12-16T10:00:00".into(),
+            recipient_position: Some("Manager".into()),
+            recipient_phone: Some("+994 50 123 45 67".into()),
         };
         let value = serde_json::to_value(&record).unwrap();
         assert_eq!(value["total_quantity"], 3);
+        assert_eq!(value["recipient_position"], "Manager");
+        assert_eq!(value["recipient_phone"], "+994 50 123 45 67");
         assert_eq!(value["lines"][0]["item_id"], serde_json::Value::Null);
         assert_eq!(value["lines"][0]["item_name"], "A5 Journal");
         assert_eq!(value["lines"][0]["category_name"], "Journals");
+        assert_eq!(value["lines"][0]["supplier_name"], "PaperCo");
+        assert_eq!(value["lines"][0]["supplier_phone"], "+994 50 123 45 67");
     }
 
     #[test]
@@ -456,6 +549,10 @@ mod tests {
         let value = serde_json::to_value(&err).unwrap();
         assert_eq!(value["code"], "out_of_stock");
         assert_eq!(value["message"], "Товара нет в наличии");
+        let supplier_err = AppError::of(ErrorCode::SupplierInUse, Lang::En);
+        let value = serde_json::to_value(&supplier_err).unwrap();
+        assert_eq!(value["code"], "supplier_in_use");
+        assert_eq!(value["message"], "Supplier is in use and cannot be deleted");
     }
 
     #[test]
@@ -464,6 +561,12 @@ mod tests {
             serde_json::to_value(DictKind::Recipient).unwrap(),
             "recipient"
         );
+        assert_eq!(serde_json::to_value(DictKind::Item).unwrap(), "item");
+        assert_eq!(
+            serde_json::to_value(DictKind::Supplier).unwrap(),
+            "supplier"
+        );
+        assert_eq!(ErrorCode::SupplierInUse.as_str(), "supplier_in_use");
         let snapshot = SettingsSnapshot {
             language: "az".into(),
             settings_state: SettingsState::Missing,
