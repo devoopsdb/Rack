@@ -226,6 +226,191 @@ describe("ItemModal", () => {
     );
     expect(onsaved).toHaveBeenCalledWith("itemModalSavedToast");
   });
+
+  it("should not overwrite manual category or supplier phone when a delayed exact match resolves", async () => {
+    let resolveItems: (value: unknown) => void = () => {};
+    const itemsPromise = new Promise((resolve) => {
+      resolveItems = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_items") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "A5 Journal" ? itemsPromise : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    const onsaved = vi.fn();
+    render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved },
+    });
+    const name = screen.getByLabelText<HTMLInputElement>("Name");
+    const category = screen.getByLabelText<HTMLInputElement>("Category");
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    await fireEvent.input(name, { target: { value: "A5 Journal" } });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("search_items", { query: "A5 Journal" }),
+    );
+    await fireEvent.input(category, { target: { value: "Manual Cat" } });
+    await fireEvent.input(phone, { target: { value: "0509998877" } });
+    resolveItems([
+      {
+        id: 1,
+        name: "A5 Journal",
+        category_id: 1,
+        category_name: "Journals",
+        current_balance: 10,
+        last_supplier_name: "PaperCo",
+        last_supplier_phone: "+994 50 123 45 67",
+      },
+    ]);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Supplier").value).toBe("PaperCo"),
+    );
+    expect(category.value).toBe("Manual Cat");
+    expect(phone.value).toBe("+994 50 999 88 77");
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("create_item", {
+        input: expect.objectContaining({
+          name: "A5 Journal",
+          category_name: "Manual Cat",
+          supplier_name: "PaperCo",
+          supplier_phone: "+994 50 999 88 77",
+        }),
+      }),
+    );
+  });
+
+  it("should clear clean auto-filled item fields when the name changes", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_items") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        if (query === "A5 Journal") {
+          return [
+            {
+              id: 1,
+              name: "A5 Journal",
+              category_id: 1,
+              category_name: "Journals",
+              current_balance: 10,
+              last_supplier_name: "PaperCo",
+              last_supplier_phone: "+994 50 123 45 67",
+            },
+          ];
+        }
+        return [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    const onsaved = vi.fn();
+    render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved },
+    });
+    const name = screen.getByLabelText<HTMLInputElement>("Name");
+    const category = screen.getByLabelText<HTMLInputElement>("Category");
+    const supplier = screen.getByLabelText<HTMLInputElement>("Supplier");
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    await fireEvent.input(name, { target: { value: "A5 Journal" } });
+    await waitFor(() => expect(category.value).toBe("Journals"));
+    expect(supplier.value).toBe("PaperCo");
+    expect(phone.value).toBe("+994 50 123 45 67");
+
+    await fireEvent.input(name, { target: { value: "New Flyer" } });
+    await waitFor(() => expect(supplier.value).toBe(""));
+    expect(category.value).toBe("");
+    expect(phone.value).toBe("");
+
+    await fireEvent.input(category, { target: { value: "Flyers" } });
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("create_item", {
+        input: expect.objectContaining({
+          name: "New Flyer",
+          category_name: "Flyers",
+          supplier_name: null,
+          supplier_phone: null,
+        }),
+      }),
+    );
+  });
+
+  it("should send an empty supplier phone when a matched supplier phone is cleared", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_items") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        if (query === "A5 Journal") {
+          return [
+            {
+              id: 1,
+              name: "A5 Journal",
+              category_id: 1,
+              category_name: "Journals",
+              current_balance: 10,
+              last_supplier_name: "PaperCo",
+              last_supplier_phone: "+994 50 123 45 67",
+            },
+          ];
+        }
+        return [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    await fireEvent.input(screen.getByLabelText("Name"), {
+      target: { value: "A5 Journal" },
+    });
+    await waitFor(() => expect(phone.value).toBe("+994 50 123 45 67"));
+    await fireEvent.input(phone, { target: { value: "" } });
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("create_item", {
+        input: expect.objectContaining({
+          supplier_name: "PaperCo",
+          supplier_phone: "",
+        }),
+      }),
+    );
+  });
+
+  it("should clear an auto-filled supplier phone when the supplier name changes to a new value", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_suppliers") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "PaperCo"
+          ? [{ id: 2, name: "PaperCo", contact_phone: "+994 50 123 45 67" }]
+          : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    const supplier = screen.getByLabelText<HTMLInputElement>("Supplier");
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    await fireEvent.input(supplier, { target: { value: "PaperCo" } });
+    await waitFor(() => expect(phone.value).toBe("+994 50 123 45 67"));
+    await fireEvent.input(supplier, { target: { value: "NewCo" } });
+    await waitFor(() => expect(phone.value).toBe(""));
+    expect(supplier.value).toBe("NewCo");
+  });
 });
 
 describe("IssueModal", () => {
@@ -333,6 +518,136 @@ describe("IssueModal", () => {
       }),
     );
   });
+
+  it("should not overwrite a manually edited position when a delayed exact match resolves", async () => {
+    let resolveRecipients: (value: unknown) => void = () => {};
+    const recipientsPromise = new Promise((resolve) => {
+      resolveRecipients = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_recipients") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "Marketing" ? recipientsPromise : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    const recipient = screen.getByLabelText<HTMLInputElement>("Recipient");
+    const position = screen.getByLabelText<HTMLInputElement>("Position");
+    const phone = screen.getByLabelText<HTMLInputElement>("Phone");
+    await fireEvent.input(recipient, { target: { value: "Marketing" } });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("search_recipients", { query: "Marketing" }),
+    );
+    await fireEvent.input(position, { target: { value: "Director" } });
+    resolveRecipients([
+      {
+        id: 5,
+        name: "Marketing",
+        position: "Manager",
+        contact_phone: "+994 55 987 65 43",
+      },
+    ]);
+    await waitFor(() => expect(phone.value).toBe("+994 55 987 65 43"));
+    expect(position.value).toBe("Director");
+  });
+
+  it("should clear auto-filled recipient metadata when the recipient name changes to a new value", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_recipients") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "Marketing"
+          ? [
+              {
+                id: 5,
+                name: "Marketing",
+                position: "Manager",
+                contact_phone: "+994 55 987 65 43",
+              },
+            ]
+          : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    const recipient = screen.getByLabelText<HTMLInputElement>("Recipient");
+    const position = screen.getByLabelText<HTMLInputElement>("Position");
+    const phone = screen.getByLabelText<HTMLInputElement>("Phone");
+    await fireEvent.input(recipient, { target: { value: "Marketing" } });
+    await waitFor(() => expect(position.value).toBe("Manager"));
+    expect(phone.value).toBe("+994 55 987 65 43");
+
+    await fireEvent.input(recipient, { target: { value: "New Person" } });
+    await waitFor(() => expect(position.value).toBe(""));
+    expect(phone.value).toBe("");
+    expect(recipient.value).toBe("New Person");
+  });
+
+  it("should show a visible error when a refreshed balance is below the line quantity", async () => {
+    let issueAttempts = 0;
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "issue_items") {
+        issueAttempts += 1;
+        if (issueAttempts === 1) {
+          throw { code: "insufficient_stock", message: "Insufficient stock" };
+        }
+        return {};
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    const onrefresh = vi.fn();
+    const { rerender } = render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn(), onrefresh },
+    });
+    const qty = screen.getByLabelText<HTMLInputElement>("A5 Journal Quantity");
+    await fireEvent.input(qty, { target: { value: "3" } });
+    await fireEvent.input(screen.getByLabelText("Recipient"), {
+      target: { value: "Marketing" },
+    });
+    await waitEnabled("Issue");
+    await fireEvent.click(screen.getByRole("button", { name: "Issue" }));
+    await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+    expect(issueAttempts).toBe(1);
+
+    await rerender({
+      items: [{ ...item, current_balance: 1 }],
+      onclose: vi.fn(),
+      onsuccess: vi.fn(),
+      onrefresh,
+    });
+    await waitEnabled("Issue");
+    await fireEvent.click(screen.getByRole("button", { name: "Issue" }));
+    await waitFor(() =>
+      expect(screen.getByText("Quantity exceeds available stock (1 pcs)")).toBeTruthy(),
+    );
+    expect(issueAttempts).toBe(1);
+
+    await rerender({
+      items: [{ ...item, current_balance: 0 }],
+      onclose: vi.fn(),
+      onsuccess: vi.fn(),
+      onrefresh,
+    });
+    await waitEnabled("Issue");
+    await fireEvent.click(screen.getByRole("button", { name: "Issue" }));
+    await waitFor(() =>
+      expect(screen.getByText("Quantity exceeds available stock (0 pcs)")).toBeTruthy(),
+    );
+    expect(issueAttempts).toBe(1);
+  });
 });
 
 describe("ReplenishModal", () => {
@@ -411,5 +726,73 @@ describe("ReplenishModal", () => {
     await waitFor(() =>
       expect(screen.getByText("Enter a supplier name before entering a supplier phone")).toBeTruthy(),
     );
+  });
+
+  it("should not overwrite a manually edited supplier phone when a delayed exact match resolves", async () => {
+    let resolveSuppliers: (value: unknown) => void = () => {};
+    const suppliersPromise = new Promise((resolve) => {
+      resolveSuppliers = resolve;
+    });
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_suppliers") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "PaperCo" ? suppliersPromise : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(ReplenishModal, {
+      props: { item, onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    const supplier = screen.getByLabelText<HTMLInputElement>("Supplier");
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    await fireEvent.input(supplier, { target: { value: "PaperCo" } });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("search_suppliers", { query: "PaperCo" }),
+    );
+    await fireEvent.input(phone, { target: { value: "0509998877" } });
+    resolveSuppliers([
+      { id: 2, name: "PaperCo", contact_phone: "+994 50 123 45 67" },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(phone.value).toBe("+994 50 999 88 77");
+    expect(supplier.value).toBe("PaperCo");
+  });
+
+  it("should clear the prefilled last supplier phone on a new name and refill it when returning", async () => {
+    const supplied = {
+      ...item,
+      last_supplier_name: "PaperCo",
+      last_supplier_phone: "+994 50 123 45 67",
+    };
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "search_suppliers") {
+        const query = (args as { query?: string } | undefined)?.query ?? "";
+        return query === "PaperCo"
+          ? [{ id: 2, name: "PaperCo", contact_phone: "+994 50 123 45 67" }]
+          : [];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(ReplenishModal, {
+      props: { item: supplied, onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    const supplier = screen.getByLabelText<HTMLInputElement>("Supplier");
+    const phone = screen.getByLabelText<HTMLInputElement>("Supplier phone");
+    expect(supplier.value).toBe("PaperCo");
+    expect(phone.value).toBe("+994 50 123 45 67");
+
+    await fireEvent.input(supplier, { target: { value: "NewCo" } });
+    await waitFor(() => expect(phone.value).toBe(""));
+    expect(supplier.value).toBe("NewCo");
+
+    await fireEvent.input(supplier, { target: { value: "PaperCo" } });
+    await waitFor(() => expect(phone.value).toBe("+994 50 123 45 67"));
+    expect(supplier.value).toBe("PaperCo");
   });
 });

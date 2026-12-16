@@ -44,6 +44,17 @@ describe("PhoneInput", () => {
     expect(input.value).toBe("");
   });
 
+  it("should remove rejected characters from the visible input", async () => {
+    render(PhoneInput, { props: { label: "Phone", error: "" } });
+    const input = screen.getByLabelText<HTMLInputElement>("Phone");
+    await fireEvent.input(input, { target: { value: "a" } });
+    expect(input.value).toBe("");
+    await fireEvent.input(input, { target: { value: "0501234567" } });
+    expect(input.value).toBe("+994 50 123 45 67");
+    await fireEvent.input(input, { target: { value: "+994 50 123 45 67x" } });
+    expect(input.value).toBe("+994 50 123 45 67");
+  });
+
   it("should render error and invalid state", () => {
     render(PhoneInput, {
       props: { label: "Phone", error: "Invalid phone number" },

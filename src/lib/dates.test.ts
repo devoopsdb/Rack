@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   combineDateTime,
   formatDisplayDate,
-  formatIssuedDisplay,
   formatTimeHm,
   isPastLocalIso,
   isValidDateIso,
@@ -30,7 +29,6 @@ describe("dates", () => {
     expect(formatDisplayDate("2026-12-16T14:05:30")).toBe("16.12.2026");
     expect(formatTimeHm("2026-12-16T14:05:30")).toBe("14:05");
     expect(splitIssued("2026-12-16T14:05:30")).toEqual({ date: "16.12.2026", time: "14:05" });
-    expect(formatIssuedDisplay("2026-12-16T14:05:30")).toBe("16.12.2026 14:05");
     expect(formatDisplayDate("bad")).toBe("");
   });
 

@@ -2,6 +2,7 @@
   import { searchPositions, searchRecipients } from "../api/dictionaries";
   import { issueItems } from "../api/operations";
   import type { RecipientSuggestion, StockItem } from "../api/types";
+  import { createAutoFillTracker } from "../autoFill";
   import type { AutocompleteOption } from "../autocomplete";
   import { colorForName } from "../chart";
   import { toLocalIso } from "../dates";
@@ -46,7 +47,8 @@
   let saving = $state(false);
   let recipientPending = $state(false);
   let positionPending = $state(false);
-  let lastRecipientMatchKey = "";
+  const autoFill = createAutoFillTracker({ position: "", phone: "" });
+  let matchedRecipientKey = "";
   let initialized = false;
 
   const savingBlocked = $derived(saving || recipientPending || positionPending);
@@ -70,22 +72,45 @@
     linesError = lines.length === 0 ? t("issueModalNoItems") : "";
   }
 
-  function applyRecipient(found: RecipientSuggestion, updateName = false) {
-    const key = foldKey(found.name);
-    if (updateName) {
-      recipientName = found.name;
-    }
-    if (key !== lastRecipientMatchKey) {
+  function applyRecipientAutoFill(found: RecipientSuggestion) {
+    recipientName = found.name;
+    matchedRecipientKey = foldKey(found.name);
+    if (autoFill.canFill("position", recipientPosition)) {
       recipientPosition = found.position ?? "";
+      autoFill.record("position", recipientPosition, "match");
+    }
+    if (autoFill.canFill("phone", recipientPhone)) {
       recipientPhone = found.contact_phone ?? "";
-      lastRecipientMatchKey = key;
+      autoFill.record("phone", recipientPhone, "match");
+    }
+  }
+
+  function clearRecipientAutoFill() {
+    if (foldKey(recipientName) === matchedRecipientKey) {
+      return;
+    }
+    matchedRecipientKey = foldKey(recipientName);
+    if (autoFill.canFill("position", recipientPosition)) {
+      recipientPosition = "";
+      autoFill.record("position", "", "match");
+    }
+    if (autoFill.canFill("phone", recipientPhone)) {
+      recipientPhone = "";
+      autoFill.record("phone", "", "match");
     }
   }
 
   function selectRecipientOption(option: AutocompleteOption) {
-    if (option.meta) {
-      applyRecipient(option.meta as RecipientSuggestion, true);
+    if (!option.meta) {
+      return;
     }
+    const found = option.meta as RecipientSuggestion;
+    recipientName = found.name;
+    matchedRecipientKey = foldKey(found.name);
+    recipientPosition = found.position ?? "";
+    recipientPhone = found.contact_phone ?? "";
+    autoFill.record("position", recipientPosition, "match");
+    autoFill.record("phone", recipientPhone, "match");
   }
 
   async function submit() {
@@ -118,11 +143,12 @@
     let quantityInvalid = false;
     for (const line of lines) {
       const available = availableFor(line.item_id);
-      if (
-        !Number.isInteger(line.quantity) ||
-        line.quantity < 1 ||
-        line.quantity > available
-      ) {
+      if (!Number.isInteger(line.quantity) || line.quantity < 1) {
+        quantityInvalid = true;
+        break;
+      }
+      if (line.quantity > available) {
+        linesError = t("issueModalQtyExceedsAvailable", { count: available });
         quantityInvalid = true;
         break;
       }
@@ -246,9 +272,9 @@
           onSelect={selectRecipientOption}
           onExactMatchChange={(option) => {
             if (option?.meta) {
-              applyRecipient(option.meta as RecipientSuggestion, true);
+              applyRecipientAutoFill(option.meta as RecipientSuggestion);
             } else {
-              lastRecipientMatchKey = "";
+              clearRecipientAutoFill();
             }
           }}
           onPendingChange={(pending) => {

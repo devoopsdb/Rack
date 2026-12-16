@@ -230,13 +230,30 @@
   });
 
   const topIssuedConfig = $derived(
-    report ? buildChartConfig("top_issued", report, { metric: metricIssued }) : null,
+    report
+      ? buildChartConfig("top_issued", report, {
+          metric: metricIssued,
+          unitsLabel: t("chartMetricUnits"),
+          issuesLabel: t("chartMetricIssues"),
+        })
+      : null,
   );
   const topReceivedConfig = $derived(
-    report ? buildChartConfig("top_received", report) : null,
+    report
+      ? buildChartConfig("top_received", report, {
+          unitsLabel: t("chartMetricUnits"),
+          issuesLabel: t("chartMetricIssues"),
+        })
+      : null,
   );
   const topRecipientsConfig = $derived(
-    report ? buildChartConfig("top_recipients", report, { metric: metricRecipients }) : null,
+    report
+      ? buildChartConfig("top_recipients", report, {
+          metric: metricRecipients,
+          unitsLabel: t("chartMetricUnits"),
+          issuesLabel: t("chartMetricIssues"),
+        })
+      : null,
   );
   const stockCategoryConfig = $derived(
     report ? buildChartConfig("stock_by_category", report) : null,
@@ -250,7 +267,12 @@
       : null,
   );
   const activityConfig = $derived(
-    report ? buildChartConfig("activity", report, { activity: activityMode }) : null,
+    report
+      ? buildChartConfig("activity", report, {
+          activity: activityMode,
+          unitsLabel: t("chartMetricUnits"),
+        })
+      : null,
   );
 
   function topAria(

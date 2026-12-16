@@ -54,20 +54,6 @@ pub fn az_compare(a: &str, b: &str) -> Ordering {
     }
 }
 
-pub fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 /// Normalizes an Azerbaijani phone number to the canonical `+994 XX XXX XX XX`.
 /// Returns `Some("")` for an empty/whitespace-only input and `None` for invalid input.
 pub fn normalize_phone(raw: &str) -> Option<String> {
@@ -164,12 +150,6 @@ mod tests {
         assert_eq!(az_compare("u", "ü"), Ordering::Less);
         assert_eq!(az_compare("z", "1"), Ordering::Greater);
         assert_eq!(az_compare("a", "a"), Ordering::Equal);
-    }
-
-    #[test]
-    fn escape_like_escapes_sql_wildcards() {
-        assert_eq!(escape_like("100%_\\"), "100\\%\\_\\\\");
-        assert_eq!(escape_like("plain"), "plain");
     }
 
     #[test]

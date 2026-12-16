@@ -25,11 +25,13 @@
   let fromError = $state("");
   let toError = $state("");
   let recipientFilter = $state("");
+  let debouncedRecipient = $state("");
   let items = $state<OperationRecord[]>([]);
   let total = $state(0);
   let loading = $state(false);
   let loadingMore = $state(false);
   let hasLoaded = $state(false);
+  let loadError = $state(false);
   let requestId = 0;
 
   const filterActive = $derived(
@@ -56,7 +58,7 @@
         kind: kind === "all" ? undefined : kind,
         from_date: fromDate || undefined,
         to_date: toDate || undefined,
-        recipient: recipientFilter.trim() || undefined,
+        recipient: debouncedRecipient || undefined,
         limit: 100,
         offset: reset ? 0 : items.length,
       });
@@ -66,8 +68,10 @@
       items = reset ? response.items : [...items, ...response.items];
       total = response.total;
       hasLoaded = true;
+      loadError = false;
     } catch (err) {
       if (current === requestId) {
+        loadError = !hasLoaded;
         onnotify(err instanceof Error ? err.message : String(err), "error");
       }
     } finally {
@@ -87,10 +91,18 @@
   });
 
   $effect(() => {
+    const value = recipientFilter;
+    const timer = setTimeout(() => {
+      debouncedRecipient = value.trim();
+    }, 250);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
     if (!active) {
       return;
     }
-    const deps = [debouncedSearch, kind, fromDate, toDate, recipientFilter, fromError, toError];
+    const deps = [debouncedSearch, kind, fromDate, toDate, debouncedRecipient, fromError, toError];
     void deps;
     if (fromError || toError || (fromDate && toDate && fromDate > toDate)) {
       return;
@@ -169,6 +181,13 @@
   <section class="card table-card">
     {#if loading && !hasLoaded}
       <p class="empty-note" role="status">{t("loadingState")}</p>
+    {:else if loadError && !hasLoaded}
+      <div class="empty-state">
+        <p class="empty-note" role="alert">{t("commonLoadError")}</p>
+        <button type="button" class="btn btn-secondary" onclick={() => void loadOperations(true)}>
+          {t("commonRetry")}
+        </button>
+      </div>
     {:else if items.length === 0}
       <div class="empty-state">
         <EmptyIllustration variant={filterActive ? "nomatch" : "empty"} />

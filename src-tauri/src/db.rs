@@ -194,9 +194,14 @@ fn open_database_inner(
     let mut current_version = version;
 
     if !has_tables {
-        conn.execute_batch(SCHEMA_SQL)
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::of(ErrorCode::DbError, lang))?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+        tx.execute_batch(SCHEMA_SQL)
+            .map_err(|_| AppError::of(ErrorCode::DbError, lang))?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(|_| AppError::of(ErrorCode::DbError, lang))?;
+        tx.commit()
             .map_err(|_| AppError::of(ErrorCode::DbError, lang))?;
         current_version = SCHEMA_VERSION;
     } else if current_version < target_version {
@@ -950,6 +955,40 @@ CREATE INDEX idx_operation_lines_item_id ON operation_lines(item_id);
             )
             .unwrap();
         assert_eq!(count, 0);
+        drop(conn);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fresh_schema_creation_rolls_back_partial_tables_and_reopens() {
+        let dir = temp_test_dir("db-atomic-schema");
+        let db_path = dir.join("rack.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            apply_pragmas(&conn).unwrap();
+            conn.execute("CREATE VIEW suppliers AS SELECT 1", [])
+                .unwrap();
+            assert!(!has_user_tables(&conn).unwrap());
+        }
+        let err = open_database(&db_path, Lang::En).unwrap_err();
+        assert_eq!(err.code, "db_error");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            assert!(!has_user_tables(&conn).unwrap());
+            assert_eq!(read_user_version(&conn).unwrap(), 0);
+            conn.execute("DROP VIEW suppliers", []).unwrap();
+        }
+        let conn = open_database(&db_path, Lang::En).unwrap();
+        assert_eq!(read_user_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert!(has_user_tables(&conn).unwrap());
+        let supplier_table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'suppliers'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(supplier_table, 1);
         drop(conn);
         let _ = fs::remove_dir_all(dir);
     }

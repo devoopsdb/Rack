@@ -3,6 +3,7 @@
   import { searchSuppliers } from "../api/dictionaries";
   import { replenishItem } from "../api/operations";
   import type { StockItem, SupplierSuggestion } from "../api/types";
+  import { createAutoFillTracker } from "../autoFill";
   import type { AutocompleteOption } from "../autocomplete";
   import { toLocalIso } from "../dates";
   import { t } from "../i18n/index.svelte";
@@ -28,30 +29,58 @@
   let dateTimeError = $state("");
   let note = $state("");
   let noteError = $state("");
-  let supplierName = $state(untrack(() => item.last_supplier_name ?? ""));
-  let supplierPhone = $state(untrack(() => item.last_supplier_phone ?? ""));
+  const initialSupplierName = untrack(() => item.last_supplier_name ?? "");
+  const initialSupplierPhone = untrack(() => item.last_supplier_phone ?? "");
+  let supplierName = $state(initialSupplierName);
+  let supplierPhone = $state(initialSupplierPhone);
   let supplierError = $state("");
   let supplierPending = $state(false);
-  let lastSupplierMatchKey = untrack(() =>
-    item.last_supplier_name ? foldKey(item.last_supplier_name) : "",
-  );
+  const autoFill = createAutoFillTracker({
+    supplierName: initialSupplierName,
+    supplierPhone: initialSupplierPhone,
+  });
+  let matchedSupplierKey = initialSupplierName ? foldKey(initialSupplierName) : "";
   let submitError = $state("");
   let saving = $state(false);
 
   const savingBlocked = $derived(saving || supplierPending);
   const newBalance = $derived(item.current_balance + quantity);
 
+  function applySupplierAutoFill(found: SupplierSuggestion) {
+    supplierName = found.name;
+    matchedSupplierKey = foldKey(found.name);
+    autoFill.record("supplierName", supplierName, "match");
+    if (autoFill.canFill("supplierPhone", supplierPhone)) {
+      supplierPhone = found.contact_phone ?? "";
+      autoFill.record("supplierPhone", supplierPhone, "match");
+    }
+  }
+
+  function clearSupplierAutoFill() {
+    if (foldKey(supplierName) === matchedSupplierKey) {
+      return;
+    }
+    matchedSupplierKey = foldKey(supplierName);
+    if (autoFill.canFill("supplierName", supplierName)) {
+      supplierName = "";
+      autoFill.record("supplierName", "", "match");
+    }
+    if (autoFill.canFill("supplierPhone", supplierPhone)) {
+      supplierPhone = "";
+      autoFill.record("supplierPhone", "", "match");
+    }
+  }
+
   function selectSupplierOption(option: AutocompleteOption) {
     if (!option.meta) {
       return;
     }
     const found = option.meta as SupplierSuggestion;
-    const key = foldKey(found.name);
-    if (key !== lastSupplierMatchKey) {
-      supplierName = found.name;
-      supplierPhone = found.contact_phone ?? "";
-      lastSupplierMatchKey = key;
-    }
+    supplierName = found.name;
+    supplierPhone = found.contact_phone ?? "";
+    matchedSupplierKey = foldKey(found.name);
+    autoFill.record("supplierName", supplierName, "match");
+    autoFill.record("supplierPhone", supplierPhone, "match");
   }
 
   async function submit() {
@@ -147,9 +176,9 @@
             onSelect={selectSupplierOption}
             onExactMatchChange={(option) => {
               if (option?.meta) {
-                selectSupplierOption(option);
-              } else if (!supplierName.trim()) {
-                lastSupplierMatchKey = "";
+                applySupplierAutoFill(option.meta as SupplierSuggestion);
+              } else {
+                clearSupplierAutoFill();
               }
             }}
             onPendingChange={(pending) => {

@@ -28,6 +28,7 @@
   function onInput(event: Event) {
     const target = event.currentTarget as HTMLInputElement;
     value = formatPhoneInput(target.value);
+    target.value = value;
   }
 </script>
 

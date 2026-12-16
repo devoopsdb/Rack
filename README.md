@@ -20,7 +20,7 @@ Rack is an offline desktop application for managing the stock and distribution o
 
 Pinned versions are defined in `package.json` and `src-tauri/Cargo.toml`:
 
-- **Backend:** Rust 1.100.1, Tauri 2.13.1 (`tauri-build` 2.8.1), plugins dialog 2.9.0 / updater 2.14.1 / process 2.4.0, `serde` 1.0.230, `serde_json` 1.0.157, `thiserror` 2.0.21, `rusqlite` 0.44.0 (bundled), `chrono` 0.4.46, `rust_xlsxwriter` 0.106.0, `image` 0.25.10, `uuid` 1.29.3. Dev: `zip` 9.9.0, `quick-xml` 0.42.0.
+- **Backend:** Rust 1.100.1, Tauri 2.13.1 (`tauri-build` 2.8.1), plugins dialog 2.9.0 / updater 2.14.1 / process 2.4.0, `serde` 1.0.230, `serde_json` 1.0.157, `thiserror` 2.0.21, `rusqlite` 0.44.0 (bundled), `chrono` 0.4.46, `rust_xlsxwriter` 0.106.0, `image` 0.25.10, `uuid` 1.29.3. Dev: `zip` 9.9.0.
 - **Frontend:** Svelte 5.61.1 (runes only), TypeScript 6.0.3, Vite 8.4.4, `@sveltejs/vite-plugin-svelte` 7.3.3, `svelte-check` 4.8.1, `@tauri-apps/api` 2.13.0, `@tauri-apps/cli` 2.13.1, plugin bindings dialog 2.9.0 / process 2.4.0 / updater 2.14.1, Chart.js 4.6.3, `@fontsource/inter` 5.3.2, Vitest 5.1.2, `@testing-library/svelte` 5.4.2, jsdom 31.3.0.
 - **Tooling:** Node.js 24+ (Vite 8 / Vitest 5 require at least 22.12), pnpm 12.
 

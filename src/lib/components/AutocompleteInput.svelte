@@ -91,12 +91,17 @@
   function schedule(query: string) {
     if (timer) {
       clearTimeout(timer);
+      timer = null;
     }
+    requestId += 1;
     lastQuery = query;
+    options = [];
+    activeIndex = -1;
     loading = true;
     open = true;
     onPendingChange?.(true);
     timer = setTimeout(() => {
+      timer = null;
       void load(query);
     }, debounceMs);
   }
@@ -104,20 +109,29 @@
   function triggerLoad(query: string) {
     if (timer) {
       clearTimeout(timer);
+      timer = null;
     }
     lastQuery = query;
+    options = [];
+    activeIndex = -1;
     loading = true;
     open = true;
     void load(query);
   }
 
   function choose(option: AutocompleteOption) {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    requestId += 1;
     value = option.value;
     options = [];
     open = false;
     loading = false;
     activeIndex = -1;
     error = "";
+    onPendingChange?.(false);
     onSelect?.(option);
   }
 
@@ -181,6 +195,16 @@
       const el = document.getElementById(`${listId}-${activeIndex}`);
       el?.scrollIntoView?.({ block: "nearest" });
     }
+  });
+
+  $effect(() => {
+    return () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      requestId += 1;
+    };
   });
 
   $effect(() => {

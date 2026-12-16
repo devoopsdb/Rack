@@ -22,6 +22,8 @@
 
   let rowsByKind = $state<Record<DictKind, DictionaryRow[]>>(emptyRows());
   let loading = $state(true);
+  let hasLoaded = $state(false);
+  let loadError = $state(false);
   let activeKind = $state<DictKind>("category");
   let showAllOpen = $state(false);
   let pendingDelete = $state<{ kind: DictKind; row: DictionaryRow } | null>(null);
@@ -36,7 +38,10 @@
         next[kind] = results[index];
       });
       rowsByKind = next;
+      hasLoaded = true;
+      loadError = false;
     } catch (err) {
+      loadError = !hasLoaded;
       onnotify(err instanceof Error ? err.message : String(err), "error");
     } finally {
       loading = false;
@@ -127,6 +132,13 @@
 
     {#if loading}
       <p class="empty-note" role="status">{t("dictLoading")}</p>
+    {:else if loadError && !hasLoaded}
+      <div class="empty-state">
+        <p class="empty-note" role="alert">{t("commonLoadError")}</p>
+        <button type="button" class="btn btn-secondary" onclick={() => void load()}>
+          {t("commonRetry")}
+        </button>
+      </div>
     {:else if activeRows.length === 0}
       <div class="empty-state">
         <EmptyIllustration variant="empty" />

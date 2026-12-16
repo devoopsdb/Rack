@@ -9,6 +9,7 @@
     SupplierSuggestion,
   } from "../api/types";
   import type { AutocompleteOption } from "../autocomplete";
+  import { createAutoFillTracker } from "../autoFill";
   import { t } from "../i18n/index.svelte";
   import { normalizePhone } from "../phone";
   import { foldKey } from "../sort";
@@ -32,15 +33,22 @@
   let { item = null, onclose, onsaved }: Props = $props();
   const isEdit = $derived(Boolean(item));
 
+  const initialCategory = untrack(() => item?.category_name ?? "");
   let name = $state(untrack(() => item?.name ?? ""));
-  let category = $state(untrack(() => item?.category_name ?? ""));
+  let category = $state(initialCategory);
   let supplierName = $state("");
   let supplierPhone = $state("");
   let initialQuantity = $state(1);
   let existingItem = $state<ItemSuggestion | null>(null);
   let namePending = $state(false);
   let supplierPending = $state(false);
-  let lastSupplierMatchKey = "";
+  const autoFill = createAutoFillTracker(
+    untrack(() => item)
+      ? {}
+      : { category: initialCategory, supplierName: "", supplierPhone: "" },
+  );
+  let matchedItemKey = "";
+  let matchedSupplierKey = "";
   let imageSourcePath = $state<string | null>(null);
   let removeImage = $state(false);
   let imagePreview = $state<string | null>(null);
@@ -71,25 +79,86 @@
     }
   });
 
-  function applyExistingItem(found: ItemSuggestion) {
-    const changed = existingItem?.id !== found.id;
+  function applyItemAutoFill(found: ItemSuggestion) {
     existingItem = found;
-    if (changed) {
+    matchedItemKey = foldKey(found.name);
+    if (autoFill.canFill("category", category)) {
       category = found.category_name;
-      supplierName = found.last_supplier_name ?? "";
-      supplierPhone = found.last_supplier_phone ?? "";
-      lastSupplierMatchKey = found.last_supplier_name
-        ? foldKey(found.last_supplier_name)
-        : "";
+      autoFill.record("category", category, "item");
+    }
+    const nextSupplierName = found.last_supplier_name ?? "";
+    if (
+      autoFill.ownerOf("supplierName") !== "supplier" &&
+      autoFill.canFill("supplierName", supplierName)
+    ) {
+      supplierName = nextSupplierName;
+      matchedSupplierKey = foldKey(supplierName);
+      autoFill.record("supplierName", supplierName, "item");
+    }
+    const nextSupplierPhone = found.last_supplier_phone ?? "";
+    if (
+      autoFill.ownerOf("supplierPhone") !== "supplier" &&
+      autoFill.canFill("supplierPhone", supplierPhone)
+    ) {
+      supplierPhone = nextSupplierPhone;
+      autoFill.record("supplierPhone", supplierPhone, "item");
     }
   }
 
-  function applySupplier(found: SupplierSuggestion) {
-    const key = foldKey(found.name);
-    if (key !== lastSupplierMatchKey) {
-      supplierName = found.name;
+  function clearItemAutoFill() {
+    if (foldKey(name) === matchedItemKey) {
+      return;
+    }
+    matchedItemKey = foldKey(name);
+    existingItem = null;
+    if (autoFill.ownerOf("category") === "item" && autoFill.canFill("category", category)) {
+      category = "";
+      autoFill.record("category", "", "item");
+    }
+    if (
+      autoFill.ownerOf("supplierName") === "item" &&
+      autoFill.canFill("supplierName", supplierName)
+    ) {
+      supplierName = "";
+      autoFill.record("supplierName", "", "item");
+    }
+    if (
+      autoFill.ownerOf("supplierPhone") === "item" &&
+      autoFill.canFill("supplierPhone", supplierPhone)
+    ) {
+      supplierPhone = "";
+      autoFill.record("supplierPhone", "", "item");
+    }
+  }
+
+  function applySupplierAutoFill(found: SupplierSuggestion) {
+    supplierName = found.name;
+    matchedSupplierKey = foldKey(found.name);
+    autoFill.record("supplierName", supplierName, "supplier");
+    if (autoFill.canFill("supplierPhone", supplierPhone)) {
       supplierPhone = found.contact_phone ?? "";
-      lastSupplierMatchKey = key;
+      autoFill.record("supplierPhone", supplierPhone, "supplier");
+    }
+  }
+
+  function clearSupplierAutoFill() {
+    if (foldKey(supplierName) === matchedSupplierKey) {
+      return;
+    }
+    matchedSupplierKey = foldKey(supplierName);
+    if (
+      autoFill.ownerOf("supplierName") === "supplier" &&
+      autoFill.canFill("supplierName", supplierName)
+    ) {
+      supplierName = "";
+      autoFill.record("supplierName", "", "supplier");
+    }
+    if (
+      autoFill.ownerOf("supplierPhone") === "supplier" &&
+      autoFill.canFill("supplierPhone", supplierPhone)
+    ) {
+      supplierPhone = "";
+      autoFill.record("supplierPhone", "", "supplier");
     }
   }
 
@@ -120,15 +189,31 @@
   }
 
   function selectItemOption(option: AutocompleteOption) {
-    if (option.meta) {
-      applyExistingItem(option.meta as ItemSuggestion);
+    if (!option.meta) {
+      return;
     }
+    const found = option.meta as ItemSuggestion;
+    existingItem = found;
+    matchedItemKey = foldKey(found.name);
+    category = found.category_name;
+    supplierName = found.last_supplier_name ?? "";
+    supplierPhone = found.last_supplier_phone ?? "";
+    matchedSupplierKey = foldKey(supplierName);
+    autoFill.record("category", category, "item");
+    autoFill.record("supplierName", supplierName, "item");
+    autoFill.record("supplierPhone", supplierPhone, "item");
   }
 
   function selectSupplierOption(option: AutocompleteOption) {
-    if (option.meta) {
-      applySupplier(option.meta as SupplierSuggestion);
+    if (!option.meta) {
+      return;
     }
+    const found = option.meta as SupplierSuggestion;
+    supplierName = found.name;
+    supplierPhone = found.contact_phone ?? "";
+    matchedSupplierKey = foldKey(found.name);
+    autoFill.record("supplierName", supplierName, "supplier");
+    autoFill.record("supplierPhone", supplierPhone, "supplier");
   }
 
   async function save() {
@@ -193,7 +278,7 @@
           supplier_name: useSupplier ? displaySupplier : null,
           supplier_phone: useSupplier
             ? normalizedSupplierPhone === ""
-              ? null
+              ? ""
               : normalizedSupplierPhone
             : null,
         });
@@ -246,9 +331,9 @@
           onSelect={selectItemOption}
           onExactMatchChange={(option) => {
             if (option?.meta) {
-              applyExistingItem(option.meta as ItemSuggestion);
+              applyItemAutoFill(option.meta as ItemSuggestion);
             } else {
-              existingItem = null;
+              clearItemAutoFill();
             }
           }}
           onPendingChange={(pending) => {
@@ -311,9 +396,9 @@
               onSelect={selectSupplierOption}
               onExactMatchChange={(option) => {
                 if (option?.meta) {
-                  applySupplier(option.meta as SupplierSuggestion);
-                } else if (!supplierName.trim()) {
-                  lastSupplierMatchKey = "";
+                  applySupplierAutoFill(option.meta as SupplierSuggestion);
+                } else {
+                  clearSupplierAutoFill();
                 }
               }}
               onPendingChange={(pending) => {

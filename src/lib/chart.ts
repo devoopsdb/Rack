@@ -28,10 +28,6 @@ export function ensureChartsRegistered(): void {
   Chart.register(...registerables);
 }
 
-export function registerCharts(): void {
-  ensureChartsRegistered();
-}
-
 export function colorForName(name: string): string {
   const key = foldKey(name);
   let hash = 0;
@@ -52,6 +48,8 @@ export type ReportChartKind =
 export interface ChartBuildOptions {
   metric?: "units" | "issues";
   activity?: "weekday" | "hour";
+  unitsLabel?: string;
+  issuesLabel?: string;
   receivedLabel?: string;
   issuedLabel?: string;
 }
@@ -103,6 +101,9 @@ export function buildChartConfig(
   options: ChartBuildOptions = {},
 ): ChartConfiguration | null {
   const metric = options.metric ?? "units";
+  const unitsLabel = options.unitsLabel ?? "";
+  const issuesLabel = options.issuesLabel ?? "";
+  const metricLabel = metric === "issues" ? issuesLabel : unitsLabel;
   if (kind === "top_issued" || kind === "top_received") {
     const rows = (kind === "top_issued" ? payload.top_issued : payload.top_received).slice(0, 10);
     if (rows.length === 0) {
@@ -116,7 +117,7 @@ export function buildChartConfig(
       rows.map((row) => row.name),
       values,
       colors,
-      metric === "issues" ? "issues" : "units",
+      metricLabel,
     );
   }
   if (kind === "top_recipients") {
@@ -131,7 +132,7 @@ export function buildChartConfig(
         void row;
         return CATEGORY_PALETTE[index % CATEGORY_PALETTE.length];
       }),
-      metric === "issues" ? "issues" : "units",
+      metricLabel,
     );
   }
   if (kind === "stock_by_category") {
@@ -173,8 +174,8 @@ export function buildChartConfig(
     if (total === 0) {
       return null;
     }
-    const receivedLabel = options.receivedLabel ?? "Received";
-    const issuedLabel = options.issuedLabel ?? "Issued";
+    const receivedLabel = options.receivedLabel ?? "";
+    const issuedLabel = options.issuedLabel ?? "";
     return {
       type: "line",
       data: {
@@ -232,7 +233,7 @@ export function buildChartConfig(
         labels: points.map((point) => point.label),
         datasets: [
           {
-            label: "units",
+            label: unitsLabel,
             data: points.map((point) => point.units),
             backgroundColor: points.map(
               (_, index) => CATEGORY_PALETTE[index % CATEGORY_PALETTE.length],

@@ -2613,7 +2613,6 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "image",
- "quick-xml",
  "rusqlite",
  "rust_xlsxwriter",
  "serde",

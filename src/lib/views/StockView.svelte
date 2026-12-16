@@ -52,9 +52,11 @@
   });
   let loading = $state(true);
   let hasLoaded = $state(false);
+  let loadError = $state(false);
   let selectedIds = $state<number[]>([]);
   let modal = $state<ModalState | null>(null);
   let deleting = $state(false);
+  let requestId = 0;
 
   const eligibleIds = $derived(
     stock.items.filter((item) => item.current_balance > 0).map((item) => item.id),
@@ -76,6 +78,7 @@
   });
 
   async function loadStock() {
+    const current = ++requestId;
     loading = true;
     try {
       const response = await listStock({
@@ -84,15 +87,25 @@
         status,
         sort,
       });
+      if (current !== requestId) {
+        return;
+      }
       stock = response;
       hasLoaded = true;
+      loadError = false;
       selectedIds = selectedIds.filter((id) =>
         response.items.some((item) => item.id === id && item.current_balance > 0),
       );
     } catch (err) {
+      if (current !== requestId) {
+        return;
+      }
+      loadError = !hasLoaded;
       onnotify(err instanceof Error ? err.message : String(err), "error");
     } finally {
-      loading = false;
+      if (current === requestId) {
+        loading = false;
+      }
     }
   }
 
@@ -328,6 +341,13 @@
   <section class="card table-card">
     {#if loading && !hasLoaded}
       <p class="empty-note" role="status">{t("loadingState")}</p>
+    {:else if loadError && !hasLoaded}
+      <div class="empty-state">
+        <p class="empty-note" role="alert">{t("commonLoadError")}</p>
+        <button type="button" class="btn btn-secondary" onclick={() => void loadStock()}>
+          {t("commonRetry")}
+        </button>
+      </div>
     {:else if stock.items.length === 0 && stock.summary.item_count === 0}
       <div class="empty-state">
         <EmptyIllustration variant="empty" />

@@ -80,11 +80,6 @@ export function splitIssued(iso: string): { date: string; time: string } {
   return { date: formatDisplayDate(iso), time: formatTimeHm(iso) };
 }
 
-export function formatIssuedDisplay(iso: string): string {
-  const { date, time } = splitIssued(iso);
-  return date && time ? `${date} ${time}` : "";
-}
-
 export function maskTimeDigits(input: string): string {
   const digits = input.replace(/\D/g, "").slice(0, 4);
   if (digits.length <= 2) {

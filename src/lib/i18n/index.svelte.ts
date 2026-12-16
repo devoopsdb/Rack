@@ -56,7 +56,3 @@ export function plural(count: number, forms: { one: string; few: string; many: s
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat(tags[current]).format(value);
 }
-
-export function localeTag(): string {
-  return tags[current];
-}

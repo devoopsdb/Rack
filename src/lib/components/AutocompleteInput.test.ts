@@ -144,4 +144,96 @@ describe("AutocompleteInput", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("No matches"));
     expect(input.value).toBe("new value");
   });
+
+  it("should clear old options immediately and not choose them on Enter during debounce", async () => {
+    const fetchSuggestions = vi.fn(async (query: string) =>
+      query ? ["Beta"] : ["Alpha", "Beta"],
+    );
+    const { unmount } = render(AutocompleteInput, {
+      props: { fetchSuggestions, debounceMs: 40, ariaLabel: "Pick" },
+    });
+    const input = screen.getByLabelText<HTMLInputElement>("Pick");
+    await fireEvent.focus(input);
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+    await fireEvent.input(input, { target: { value: "be" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("be");
+    unmount();
+  });
+
+  it("should discard a stale response resolving during debounce and keep pending for the latest query", async () => {
+    const resolvers: Record<string, (value: string[]) => void> = {};
+    const fetchSuggestions = vi.fn(
+      (query: string) =>
+        new Promise<string[]>((resolve) => {
+          resolvers[query] = resolve;
+        }),
+    );
+    const onExactMatchChange = vi.fn();
+    const onPendingChange = vi.fn();
+    const { unmount } = render(AutocompleteInput, {
+      props: {
+        fetchSuggestions,
+        onExactMatchChange,
+        onPendingChange,
+        debounceMs: 40,
+        ariaLabel: "Pick",
+      },
+    });
+    const input = screen.getByLabelText<HTMLInputElement>("Pick");
+    await fireEvent.focus(input);
+    expect(onPendingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.input(input, { target: { value: "new" } });
+    resolvers[""](["Old"]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(onExactMatchChange).not.toHaveBeenCalled();
+    expect(onPendingChange).toHaveBeenLastCalledWith(true);
+    unmount();
+  });
+
+  it("should discard a stale failure resolving during debounce", async () => {
+    let rejectOld: (reason: unknown) => void = () => {};
+    const fetchSuggestions = vi.fn((query: string) => {
+      if (query === "") {
+        return new Promise<string[]>((_, reject) => {
+          rejectOld = reject;
+        });
+      }
+      return new Promise<string[]>(() => {});
+    });
+    const onExactMatchChange = vi.fn();
+    const onPendingChange = vi.fn();
+    const { unmount } = render(AutocompleteInput, {
+      props: {
+        fetchSuggestions,
+        onExactMatchChange,
+        onPendingChange,
+        debounceMs: 40,
+        ariaLabel: "Pick",
+      },
+    });
+    const input = screen.getByLabelText<HTMLInputElement>("Pick");
+    await fireEvent.focus(input);
+    await fireEvent.input(input, { target: { value: "new" } });
+    rejectOld(new Error("late failure"));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(onExactMatchChange).not.toHaveBeenCalled();
+    expect(onPendingChange).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+  });
+
+  it("should cancel a pending debounce timer when destroyed", async () => {
+    const fetchSuggestions = vi.fn(async () => ["Alpha"]);
+    const { unmount } = render(AutocompleteInput, {
+      props: { fetchSuggestions, debounceMs: 40, ariaLabel: "Pick" },
+    });
+    const input = screen.getByLabelText<HTMLInputElement>("Pick");
+    await fireEvent.input(input, { target: { value: "abc" } });
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(fetchSuggestions).not.toHaveBeenCalled();
+  });
 });

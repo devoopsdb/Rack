@@ -22,14 +22,25 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 vi.mock("chart.js", () => ({
   Chart: class {
     static register() {}
+    constructor(
+      _canvas: unknown,
+      config: { data: { datasets: Array<{ label?: string }> } },
+    ) {
+      chartConfigs.push(config);
+    }
     destroy() {}
   },
   registerables: [],
 }));
 
+const chartConfigs = vi.hoisted(
+  () => [] as Array<{ data: { datasets: Array<{ label?: string }> } }>,
+);
+
 afterEach(() => cleanup());
 beforeEach(() => {
   invokeMock.mockReset();
+  chartConfigs.length = 0;
   setLocale("en");
 });
 
@@ -209,6 +220,68 @@ describe("StockView", () => {
     expect(zeroIssue.disabled).toBe(true);
     expect(zeroIssue.innerHTML).toContain("M5 12h14");
   });
+
+  it("should show an initial load error with retry instead of the empty catalog", async () => {
+    let stockAttempts = 0;
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "list_dictionary") {
+        return [];
+      }
+      if (command === "list_stock") {
+        stockAttempts += 1;
+        if (stockAttempts === 1) {
+          throw { code: "db_error", message: "Database error" };
+        }
+        return makeStockResponse();
+      }
+      return null;
+    });
+    render(StockView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Couldn't load data")).toBeTruthy());
+    expect(screen.queryByText("No items yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add first item" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("A5 Journal")).toBeTruthy());
+    expect(screen.queryByText("Couldn't load data")).toBeNull();
+  });
+
+  it("should ignore a stale earlier stock response", async () => {
+    const resolvers: Array<(value: unknown) => void> = [];
+    let stockCalls = 0;
+    invokeMock.mockImplementation((command) => {
+      if (command === "list_dictionary") {
+        return Promise.resolve([]);
+      }
+      if (command === "list_stock") {
+        stockCalls += 1;
+        if (stockCalls === 1) {
+          return Promise.resolve(makeStockResponse());
+        }
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(null);
+    });
+    render(StockView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("A5 Journal")).toBeTruthy());
+
+    await fireEvent.click(screen.getAllByRole("button", { name: "Out of stock" })[0]);
+    await waitFor(() => expect(resolvers).toHaveLength(1));
+    await fireEvent.click(screen.getAllByRole("button", { name: "Low stock" })[0]);
+    await waitFor(() => expect(resolvers).toHaveLength(2));
+
+    resolvers[1](
+      makeStockResponse({ items: [makeItem({ id: 9, name: "Fresh Item" })], total: 1 }),
+    );
+    await waitFor(() => expect(screen.getByText("Fresh Item")).toBeTruthy());
+    resolvers[0](
+      makeStockResponse({ items: [makeItem({ id: 8, name: "Stale Item" })], total: 1 }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("Stale Item")).toBeNull();
+    expect(screen.getByText("Fresh Item")).toBeTruthy();
+  });
 });
 
 describe("JournalView", () => {
@@ -319,6 +392,48 @@ describe("JournalView", () => {
     await waitFor(() => expect(screen.getByText("Start date cannot be after end date")).toBeTruthy());
     expect(invokeMock.mock.calls.length).toBe(callsBefore);
   });
+
+  it("should show an initial load error with retry instead of the empty journal", async () => {
+    let attempts = 0;
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "list_operations") {
+        attempts += 1;
+        if (attempts === 1) {
+          throw { code: "db_error", message: "Database error" };
+        }
+        return { items: [baseOp], total: 1 };
+      }
+      return null;
+    });
+    render(JournalView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Couldn't load data")).toBeTruthy());
+    expect(screen.queryByText("No operations yet")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("A5 Journal × 5")).toBeTruthy());
+    expect(screen.queryByText("Couldn't load data")).toBeNull();
+  });
+
+  it("should debounce recipient filter queries", async () => {
+    invokeMock.mockResolvedValue({ items: [], total: 0 });
+    render(JournalView, { props: { active: true, onnotify: vi.fn() } });
+    const listCalls = () =>
+      invokeMock.mock.calls.filter(([command]) => command === "list_operations").length;
+    await waitFor(() => expect(listCalls()).toBe(1));
+    const recipient = screen.getByLabelText("Filter by recipient");
+    await fireEvent.input(recipient, { target: { value: "M" } });
+    await fireEvent.input(recipient, { target: { value: "Ma" } });
+    await fireEvent.input(recipient, { target: { value: "Mar" } });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCalls()).toBe(1);
+    await waitFor(
+      () =>
+        expect(invokeMock).toHaveBeenCalledWith("list_operations", {
+          filter: expect.objectContaining({ recipient: "Mar" }),
+        }),
+      { timeout: 1200 },
+    );
+    expect(listCalls()).toBe(2);
+  });
 });
 
 describe("ReportsView", () => {
@@ -384,6 +499,39 @@ describe("ReportsView", () => {
         }),
       ).toBeTruthy(),
     );
+  });
+
+  it("should pass localized chart labels and update them on locale change", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "get_report") {
+        return reportPayload;
+      }
+      return null;
+    });
+    const labels = () =>
+      chartConfigs.flatMap((config) =>
+        config.data.datasets.map((dataset) => dataset.label).filter(Boolean),
+      );
+    render(ReportsView, { props: { active: true, onrangeinvalid: vi.fn(), onrangereported: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Stock on hand, pcs")).toBeTruthy());
+    await waitFor(() => expect(chartConfigs.length).toBeGreaterThan(0));
+    expect(labels()).toContain("Units");
+    expect(labels()).toContain("Received");
+    expect(labels()).toContain("Issued");
+    expect(labels()).not.toContain("units");
+    expect(labels()).not.toContain("issues");
+
+    await fireEvent.click(screen.getAllByRole("button", { name: "Issues" })[0]);
+    await waitFor(() => expect(labels()).toContain("Issues"));
+    expect(labels()).not.toContain("issues");
+
+    chartConfigs.length = 0;
+    setLocale("ru");
+    await waitFor(() => expect(labels()).toContain("Единицы"));
+    await waitFor(() => expect(labels()).toContain("Поступления"));
+    expect(labels()).toContain("Выдачи");
+    expect(labels()).not.toContain("Units");
+    expect(labels()).not.toContain("Received");
   });
 });
 
@@ -591,5 +739,35 @@ describe("DictionariesView", () => {
     expect(screen.getByText("Phone")).toBeTruthy();
     expect(screen.getByText("+994 50 123 45 67")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rename entry PaperCo" })).toBeTruthy();
+  });
+
+  it("should show an initial load error with retry instead of the empty dictionary", async () => {
+    let attempts = 0;
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "list_dictionary") {
+        attempts += 1;
+        if (attempts === 1) {
+          throw { code: "db_error", message: "Database error" };
+        }
+        return [
+          {
+            id: 1,
+            name: "Marketing",
+            usage_count: 1,
+            created_at: "",
+            category_name: null,
+            position: null,
+            contact_phone: null,
+          },
+        ];
+      }
+      return null;
+    });
+    render(DictionariesView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Couldn't load data")).toBeTruthy());
+    expect(screen.queryByText("No entries yet")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("Marketing")).toBeTruthy());
+    expect(screen.queryByText("Couldn't load data")).toBeNull();
   });
 });

@@ -35,17 +35,6 @@ fn empty_key(kind: DictKind) -> Key {
     }
 }
 
-pub fn usage_count(conn: &Connection, kind: DictKind, id: i64) -> Result<i64, AppError> {
-    let sql = match kind {
-        DictKind::Category => "SELECT COUNT(*) FROM items WHERE category_id = ?1",
-        DictKind::Item => "SELECT COUNT(*) FROM operation_lines WHERE item_id = ?1",
-        DictKind::Recipient => "SELECT COUNT(*) FROM operations WHERE recipient_id = ?1",
-        DictKind::Supplier => "SELECT COUNT(*) FROM operation_lines WHERE supplier_id = ?1",
-    };
-    conn.query_row(sql, params![id], |row| row.get(0))
-        .map_err(|_| AppError::of(ErrorCode::DbError, Lang::En))
-}
-
 fn fetch_row(
     conn: &Connection,
     kind: DictKind,

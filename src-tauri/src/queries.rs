@@ -852,16 +852,45 @@ pub(crate) fn load_all_operations(
     Ok(records)
 }
 
+fn phone_like_digits(key: &str) -> Option<String> {
+    let mut digits = String::new();
+    for ch in key.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if ch.is_whitespace() || matches!(ch, '+' | '-' | '(' | ')') {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    if digits.len() > 3 {
+        if let Some(rest) = digits.strip_prefix("994") {
+            digits = rest.to_string();
+        }
+    }
+    if digits.len() > 1 {
+        if let Some(rest) = digits.strip_prefix('0') {
+            digits = rest.to_string();
+        }
+    }
+    Some(digits)
+}
+
 fn phone_matches(phone: Option<&str>, key: &str) -> bool {
     let Some(phone) = phone else {
         return false;
     };
+    let Some(query_digits) = phone_like_digits(key) else {
+        return false;
+    };
     let phone_digits: String = phone.chars().filter(|ch| ch.is_ascii_digit()).collect();
-    let key_digits: String = key.chars().filter(|ch| ch.is_ascii_digit()).collect();
-    if !key_digits.is_empty() && phone_digits.contains(&key_digits) {
-        return true;
+    if phone_digits.is_empty() {
+        return false;
     }
-    normalize_key(phone).contains(key)
+    phone_digits.contains(&query_digits)
 }
 
 pub(crate) fn validate_filter_date(value: &str, lang: Lang) -> Result<NaiveDate, AppError> {
@@ -1924,6 +1953,58 @@ mod tests {
             assert_eq!(result.total, 1, "{query}");
             assert_eq!(result.items[0].kind, expected_kind, "{query}");
         }
+    }
+
+    #[test]
+    fn journal_phone_search_requires_phone_like_query_and_normalizes_prefix() {
+        let mut conn = open_memory();
+        let a5 = item(&mut conn, "A5", "Journals", 10);
+        let flyer = item(&mut conn, "Flyer", "Flyers", 10);
+        replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: flyer.id,
+                quantity: 2,
+                occurred_at: past(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("+994 50 123 45 67".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let search = |query: &str| {
+            list_operations(
+                &conn,
+                &OperationFilter {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
+                Lang::En,
+            )
+            .unwrap()
+        };
+
+        let a5_matches = search("A5");
+        assert_eq!(a5_matches.total, 1);
+        assert_eq!(a5_matches.items[0].lines[0].item_name, "A5");
+        assert!(!a5_matches
+            .items
+            .iter()
+            .any(|op| op.lines[0].item_name == "Flyer"));
+
+        for query in ["0501234567", "501234567", "+994 50 123 45 67"] {
+            let phone_matches = search(query);
+            assert_eq!(phone_matches.total, 1, "{query}");
+            assert_eq!(
+                phone_matches.items[0].lines[0].supplier_name.as_deref(),
+                Some("PaperCo")
+            );
+        }
+
+        assert_eq!(search("+").total, 0);
+        assert_eq!(search("999").total, 0);
+        let _ = a5;
     }
 
     #[test]

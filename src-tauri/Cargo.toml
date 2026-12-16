@@ -28,7 +28,6 @@ uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 zip = "9.9.0"
-quick-xml = "0.42.0"
 
 [profile.release]
 codegen-units = 1

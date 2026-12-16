@@ -118,4 +118,59 @@ describe("chart builders", () => {
     });
     expect(buildChartConfig("activity", zero, { activity: "weekday" })).toBeNull();
   });
+
+  it("should use supplied localized dataset labels without English defaults", () => {
+    const labelsOf = (config: unknown) =>
+      (config as { data: { datasets: Array<{ label?: string }> } }).data.datasets.map(
+        (dataset) => dataset.label,
+      );
+    expect(
+      labelsOf(
+        buildChartConfig("top_issued", payload(), {
+          metric: "units",
+          unitsLabel: "Единицы",
+          issuesLabel: "Выдачи",
+        }),
+      ),
+    ).toEqual(["Единицы"]);
+    expect(
+      labelsOf(
+        buildChartConfig("top_issued", payload(), {
+          metric: "issues",
+          unitsLabel: "Единицы",
+          issuesLabel: "Выдачи",
+        }),
+      ),
+    ).toEqual(["Выдачи"]);
+    expect(
+      labelsOf(buildChartConfig("top_received", payload(), { unitsLabel: "Единицы" })),
+    ).toEqual(["Единицы"]);
+    expect(
+      labelsOf(
+        buildChartConfig("top_recipients", payload(), {
+          metric: "issues",
+          unitsLabel: "Единицы",
+          issuesLabel: "Выдачи",
+        }),
+      ),
+    ).toEqual(["Выдачи"]);
+    expect(
+      labelsOf(
+        buildChartConfig("activity", payload(), {
+          activity: "weekday",
+          unitsLabel: "Единицы",
+        }),
+      ),
+    ).toEqual(["Единицы"]);
+    expect(
+      labelsOf(
+        buildChartConfig("dynamics", payload(), {
+          receivedLabel: "Поступления",
+          issuedLabel: "Выдачи",
+        }),
+      ),
+    ).toEqual(["Поступления", "Выдачи"]);
+    const unlabeled = buildChartConfig("activity", payload(), { activity: "weekday" });
+    expect(labelsOf(unlabeled)).not.toContain("units");
+  });
 });
