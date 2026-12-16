@@ -402,4 +402,76 @@ describe("DictionariesView", () => {
     await fireEvent.click(deleteButtons[deleteButtons.length - 1]);
     await waitFor(() => expect(onnotify).toHaveBeenCalledWith("Category is in use", "error"));
   });
+
+  it("should use one card with a labeled segmented control and no redundant copy", async () => {
+    const categories = Array.from({ length: 7 }, (_, index) => ({
+      id: index + 1,
+      name: `Cat ${index + 1}`,
+      usage_count: 0,
+      created_at: "2026-12-01T10:00:00",
+    }));
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_dictionary") {
+        return args?.kind === "category"
+          ? categories
+          : [{ id: 1, name: "Marketing", usage_count: 1, created_at: "" }];
+      }
+      return null;
+    });
+    render(DictionariesView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Cat 1")).toBeTruthy());
+    expect(document.querySelectorAll(".dictionary-panel")).toHaveLength(1);
+    const group = screen.getByRole("group", { name: "Dictionaries" });
+    expect(group).toBeTruthy();
+    const categoryButton = screen.getByRole("button", { name: "Categories" });
+    const recipientButton = screen.getByRole("button", { name: "Recipients" });
+    expect(categoryButton.getAttribute("aria-pressed")).toBe("true");
+    expect(recipientButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText(/Only an unused category can be deleted/)).toBeNull();
+    expect(screen.queryByText(/Filled when an item is saved/)).toBeNull();
+    expect(screen.queryByText(/\d+ entries/)).toBeNull();
+    await fireEvent.click(recipientButton);
+    await waitFor(() => expect(recipientButton.getAttribute("aria-pressed")).toBe("true"));
+    expect(categoryButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("Marketing")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    await fireEvent.click(categoryButton);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy());
+  });
+
+  it("should discard in-progress rename when switching dictionary", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_dictionary") {
+        return args?.kind === "category"
+          ? [{ id: 1, name: "Cat 1", usage_count: 1, created_at: "" }]
+          : [{ id: 2, name: "Marketing", usage_count: 1, created_at: "" }];
+      }
+      return null;
+    });
+    render(DictionariesView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("Cat 1")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Rename entry Cat 1" }));
+    await waitFor(() => expect(screen.getByLabelText("Name")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Recipients" }));
+    await waitFor(() => expect(screen.getByText("Marketing")).toBeTruthy());
+    expect(screen.queryByLabelText("Name")).toBeNull();
+  });
+
+  it("should show illustration and title only for an empty dictionary", async () => {
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_dictionary") {
+        return args?.kind === "category"
+          ? []
+          : [{ id: 1, name: "Marketing", usage_count: 1, created_at: "" }];
+      }
+      return null;
+    });
+    render(DictionariesView, { props: { active: true, onnotify: vi.fn() } });
+    await waitFor(() => expect(screen.getByText("No entries yet")).toBeTruthy());
+    const panel = document.querySelector(".dictionary-panel");
+    expect(panel?.querySelector(".empty-illustration")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    expect(screen.queryByText(/Usage count:/)).toBeNull();
+    expect(screen.queryByText(/Filled when/)).toBeNull();
+  });
 });

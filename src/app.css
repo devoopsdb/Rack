@@ -499,18 +499,6 @@ textarea:focus-visible,
   gap: 12px;
 }
 
-.card-count {
-  margin-top: 3px;
-  font-size: 13px;
-  color: var(--ink-secondary);
-}
-
-.card-hint {
-  margin: 8px 0 16px;
-  font-size: 13px;
-  color: var(--ink-secondary);
-}
-
 .empty-note {
   padding: 28px 16px;
   text-align: center;
@@ -695,15 +683,16 @@ textarea:focus-visible,
   position: sticky;
   top: 48px;
   z-index: 10;
-  background: var(--surface-muted);
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  background: var(--surface-dark);
+  color: var(--text-muted-dark);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
   padding: 12px 14px;
-  box-shadow: inset 0 -1px 0 var(--border);
+  box-shadow: inset 0 -1px 0 var(--border-dark);
 }
 
 .data-table td {
@@ -975,15 +964,22 @@ textarea:focus-visible,
 }
 
 /* Dictionaries */
-.dictionary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  align-items: start;
+.dictionary-panel {
+  padding: 0;
+  overflow: clip;
 }
 
-.dictionary-card .card-hint {
-  min-height: 38px;
+.dictionary-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dictionary-panel .empty-state {
+  padding: 36px 20px 44px;
 }
 
 .dictionary-table-wrap {
@@ -992,7 +988,6 @@ textarea:focus-visible,
 
 .dictionary-table th {
   position: static;
-  box-shadow: none;
 }
 
 .inline-edit {
@@ -1735,7 +1730,6 @@ textarea:focus-visible,
 
 .details-table th {
   position: static;
-  box-shadow: none;
 }
 
 .details-table tfoot td {
@@ -1747,10 +1741,6 @@ textarea:focus-visible,
 
 /* Responsive */
 @media (max-width: 1400px) {
-  .dictionary-grid {
-    grid-template-columns: 1fr;
-  }
-
   .charts-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

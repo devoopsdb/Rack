@@ -2,8 +2,9 @@
   import { deleteDictionaryEntry, listDictionary } from "../api/dictionaries";
   import type { DictKind, DictionaryRow } from "../api/types";
   import ConfirmModal from "../components/ConfirmModal.svelte";
-  import DictionaryCard from "../components/DictionaryCard.svelte";
   import DictionaryListModal from "../components/DictionaryListModal.svelte";
+  import DictionaryRows from "../components/DictionaryRows.svelte";
+  import EmptyIllustration from "../components/EmptyIllustration.svelte";
   import { t, type MessageKey } from "../i18n/index.svelte";
 
   interface Props {
@@ -16,7 +17,8 @@
   let categories = $state<DictionaryRow[]>([]);
   let recipients = $state<DictionaryRow[]>([]);
   let loading = $state(true);
-  let showAllKind = $state<DictKind | null>(null);
+  let activeKind = $state<DictKind>("category");
+  let showAllOpen = $state(false);
   let pendingDelete = $state<{ kind: DictKind; row: DictionaryRow } | null>(null);
   let deleting = $state(false);
 
@@ -53,6 +55,9 @@
     return kind === "category" ? categories : recipients;
   }
 
+  const activeRows = $derived(rowsFor(activeKind));
+  const preview = $derived(activeRows.slice(0, 5));
+
   function requestDelete(kind: DictKind, row: DictionaryRow) {
     pendingDelete = { kind, row };
   }
@@ -84,38 +89,65 @@
     </div>
   </header>
 
-  <div class="dictionary-grid">
-    <DictionaryCard
-      kind="category"
-      title={t("dictCategories")}
-      hint={t("dictHintCategories")}
-      rows={categories}
-      {loading}
-      onshowall={() => (showAllKind = "category")}
-      onrefresh={refresh}
-      ondelete={(row) => requestDelete("category", row)}
-    />
-    <DictionaryCard
-      kind="recipient"
-      title={t("dictRecipients")}
-      hint={t("dictHintRecipients")}
-      rows={recipients}
-      {loading}
-      onshowall={() => (showAllKind = "recipient")}
-      onrefresh={refresh}
-      ondelete={(row) => requestDelete("recipient", row)}
-    />
-  </div>
+  <section class="card dictionary-panel">
+    <header class="dictionary-panel-header">
+      <div class="segmented" role="group" aria-label={t("dictionariesTitle")}>
+        <button
+          type="button"
+          class:active={activeKind === "category"}
+          aria-pressed={activeKind === "category"}
+          onclick={() => (activeKind = "category")}
+        >
+          {t("dictCategories")}
+        </button>
+        <button
+          type="button"
+          class:active={activeKind === "recipient"}
+          aria-pressed={activeKind === "recipient"}
+          onclick={() => (activeKind = "recipient")}
+        >
+          {t("dictRecipients")}
+        </button>
+      </div>
+      {#if activeRows.length > 5}
+        <button
+          type="button"
+          class="btn btn-secondary btn-small"
+          onclick={() => (showAllOpen = true)}
+        >
+          {t("commonShowAll")}
+        </button>
+      {/if}
+    </header>
+
+    {#if loading}
+      <p class="empty-note" role="status">{t("dictLoading")}</p>
+    {:else if activeRows.length === 0}
+      <div class="empty-state">
+        <EmptyIllustration variant="empty" />
+        <h2>{t("dictEmpty")}</h2>
+      </div>
+    {:else}
+      {#key activeKind}
+        <DictionaryRows
+          kind={activeKind}
+          rows={preview}
+          ondelete={(row) => requestDelete(activeKind, row)}
+          onrefresh={refresh}
+        />
+      {/key}
+    {/if}
+  </section>
 </div>
 
-{#if showAllKind}
+{#if showAllOpen}
   <DictionaryListModal
-    kind={showAllKind}
-    title={showAllKind === "category" ? t("dictCategories") : t("dictRecipients")}
-    rows={rowsFor(showAllKind)}
-    onclose={() => (showAllKind = null)}
+    kind={activeKind}
+    title={activeKind === "category" ? t("dictCategories") : t("dictRecipients")}
+    rows={activeRows}
+    onclose={() => (showAllOpen = false)}
     onrefresh={refresh}
-    ondelete={(row) => requestDelete(showAllKind as DictKind, row)}
+    ondelete={(row) => requestDelete(activeKind, row)}
   />
 {/if}
 
