@@ -7,7 +7,7 @@ function isLocale(value: string): value is Locale {
   return value === "az" || value === "ru" || value === "en";
 }
 
-async function boot() {
+async function syncLocale() {
   let locale: Locale = "az";
   try {
     const snapshot = await getSettings();
@@ -25,7 +25,8 @@ async function boot() {
     locale = "az";
   }
   setLocale(locale);
-  mount(App, { target: document.getElementById("app")! });
 }
 
-void boot();
+document.getElementById("splash")?.remove();
+mount(App, { target: document.getElementById("app")! });
+void syncLocale();

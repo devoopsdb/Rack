@@ -176,4 +176,15 @@ describe("App", () => {
     expect(order).toEqual(["set_language"]);
     expect(screen.getByRole("tab", { name: "Остатки" })).toBeTruthy();
   });
+
+  it("should follow locale changes applied after mount", async () => {
+    render(App);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Stock" })).toBeTruthy());
+    expect(screen.getByRole("radio", { name: "EN" }).getAttribute("aria-checked")).toBe("true");
+
+    setLocale("ru");
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Остатки" })).toBeTruthy());
+    expect(screen.getByRole("radio", { name: "RU" }).getAttribute("aria-checked")).toBe("true");
+  });
 });

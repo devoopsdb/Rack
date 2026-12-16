@@ -24,7 +24,7 @@
   ];
 
   let activeTab = $state<TabId>("stock");
-  let locale = $state<Locale>(getLocale());
+  const locale = $derived(getLocale());
   let reportsRange = $state<ReportDateRange>({ kind: "all_time" });
   let reportsInvalid = $state(false);
   let toast = $state<ToastMessage | null>(null);
@@ -62,7 +62,6 @@
     try {
       await setLanguage(next);
       setLocale(next);
-      locale = next;
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "error");
     }
