@@ -96,7 +96,7 @@ Normalization keys (`name_norm`) are recomputed idempotently after opening the d
 
 ## Release Workflow
 
-`.github/workflows/release.yml` runs on pushes to `main` and via `workflow_dispatch` with an optional `version` input (`x.y.z`; empty means next minor from the latest `v*` tag).
+`.github/workflows/release.yml` runs on pushes to `master` and via `workflow_dispatch` with an optional `version` input (`x.y.z`; empty means next minor from the latest `v*` tag).
 
 Pipeline stages:
 

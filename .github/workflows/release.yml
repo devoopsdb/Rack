@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     branches:
-      - main
+      - master
   workflow_dispatch:
     inputs:
       version:
@@ -129,6 +129,13 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: bash .github/scripts/next-version.sh
 
+      - name: Sync with master
+        if: steps.version.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          git fetch origin master
+          git rebase origin/master
+
       - name: Sync version files and commit
         if: steps.version.outputs.skip != 'true'
         env:
@@ -142,18 +149,20 @@ jobs:
           git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${TAG} [skip ci]"
-            git push
+            git push origin HEAD:master
           fi
 
       - name: Create or reuse draft release
         id: release
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --json databaseId >/dev/null 2>&1; then
-            release_id="$(gh release view "$TAG" --json databaseId -q .databaseId)"
+          repo="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" -R "$repo" --json databaseId >/dev/null 2>&1; then
+            release_id="$(gh release view "$TAG" -R "$repo" --json databaseId -q .databaseId)"
           else
             notes="Rack ${TAG}
 
@@ -163,14 +172,15 @@ jobs:
           - Linux: .deb / .AppImage
 
           Unsigned builds may trigger SmartScreen or Gatekeeper warnings."
-            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Rack ${TAG}" --notes "$notes"
-            release_id="$(gh release view "$TAG" --json databaseId -q .databaseId)"
+            gh release create "$TAG" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "Rack ${TAG}" --notes "$notes"
+            release_id="$(gh release view "$TAG" -R "$repo" --json databaseId -q .databaseId)"
           fi
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
     needs: version
+    if: needs.version.outputs.skip != 'true'
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -183,8 +193,6 @@ jobs:
           - platform: macos-latest
             args: "--target aarch64-apple-darwin"
     runs-on: ${{ matrix.platform }}
-    env:
-      RELEASE_ID: ${{ needs.version.outputs.release_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -243,6 +251,7 @@ jobs:
   publish:
     name: Verify assets and publish release
     needs: [version, build]
+    if: needs.version.outputs.skip != 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Verify draft assets and publish
@@ -251,10 +260,11 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
-          assets="$(gh release view "$TAG" --json assets -q '.assets[].name')"
+          repo="$GITHUB_REPOSITORY"
+          assets="$(gh release view "$TAG" -R "$repo" --json assets -q '.assets[].name')"
           echo "$assets"
           echo "$assets" | grep -Eq '^latest\.json$' || { echo "Missing latest.json" >&2; exit 1; }
           echo "$assets" | grep -Eq '\.(msi|exe)$' || { echo "Missing Windows installer" >&2; exit 1; }
           echo "$assets" | grep -Eq '\.(AppImage|deb)$' || { echo "Missing Linux installer" >&2; exit 1; }
           echo "$assets" | grep -Eq '\.dmg$' || { echo "Missing macOS dmg" >&2; exit 1; }
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" -R "$repo" --draft=false
