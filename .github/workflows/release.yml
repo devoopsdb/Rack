@@ -161,6 +161,14 @@ jobs:
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          head_sha="$(git rev-parse HEAD)"
+          if gh release view "$TAG" -R "$repo" --json databaseId >/dev/null 2>&1; then
+            target="$(gh release view "$TAG" -R "$repo" --json targetCommitish -q .targetCommitish)"
+            if [[ "$target" != "$head_sha" ]]; then
+              echo "Recreating stale draft ${TAG}: ${target} -> ${head_sha}"
+              gh release delete "$TAG" -R "$repo" --yes
+            fi
+          fi
           if gh release view "$TAG" -R "$repo" --json databaseId >/dev/null 2>&1; then
             release_id="$(gh release view "$TAG" -R "$repo" --json databaseId -q .databaseId)"
           else
@@ -172,7 +180,7 @@ jobs:
           - Linux: .deb / .AppImage
 
           Unsigned builds may trigger SmartScreen or Gatekeeper warnings."
-            gh release create "$TAG" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "Rack ${TAG}" --notes "$notes"
+            gh release create "$TAG" -R "$repo" --draft --target "$head_sha" --title "Rack ${TAG}" --notes "$notes"
             release_id="$(gh release view "$TAG" -R "$repo" --json databaseId -q .databaseId)"
           fi
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"

@@ -13,8 +13,12 @@ node - "$version" <<'NODE'
 const fs = require("node:fs");
 const version = process.argv[2];
 
+// Windows runners may check files out with CRLF line endings, so normalize
+// every read to LF before splitting and write files back with LF.
+const readText = (path) => fs.readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+
 const cargoPath = "src-tauri/Cargo.toml";
-const cargo = fs.readFileSync(cargoPath, "utf8").split("\n");
+const cargo = readText(cargoPath).split("\n");
 let inPackage = false;
 let cargoChanged = false;
 for (let i = 0; i < cargo.length; i += 1) {
@@ -38,7 +42,7 @@ if (!cargoChanged) {
 fs.writeFileSync(cargoPath, cargo.join("\n"));
 
 const lockPath = "src-tauri/Cargo.lock";
-const lock = fs.readFileSync(lockPath, "utf8");
+const lock = readText(lockPath);
 const blocks = lock.split("\n[[package]]\n");
 let lockChanged = false;
 for (let i = 1; i < blocks.length; i += 1) {
