@@ -243,12 +243,33 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: bash .github/scripts/set-version.sh "$VERSION"
 
+      - name: Normalize updater signing key
+        shell: bash
+        env:
+          RAW_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RAW_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          trim() {
+            local v="$1"
+            while [[ "$v" == *[[:space:]] ]]; do v="${v%?}"; done
+            printf '%s' "$v"
+          }
+          {
+            echo "TAURI_SIGNING_PRIVATE_KEY<<__TAURI_KEY__"
+            trim "$RAW_KEY"
+            echo ""
+            echo "__TAURI_KEY__"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<__TAURI_PASSWORD__"
+            trim "$RAW_PASSWORD"
+            echo ""
+            echo "__TAURI_PASSWORD__"
+          } >> "$GITHUB_ENV"
+
       - name: Build and upload with Tauri Action
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.version.outputs.release_id }}
           includeUpdaterJson: true
