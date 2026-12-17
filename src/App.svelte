@@ -93,17 +93,11 @@
 <nav class="app-nav" aria-label={t("appName")}>
   <div class="nav-inner">
     <div class="nav-brand">
-      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-        <defs>
-          <linearGradient id="brand-gradient" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#3157F6" />
-            <stop offset="55%" stop-color="#8B5CF6" />
-            <stop offset="100%" stop-color="#16A37B" />
-          </linearGradient>
-        </defs>
-        <rect x="5" y="4" width="14" height="11" rx="2.5" fill="url(#brand-gradient)" opacity="0.55" transform="rotate(-8 12 10)" />
-        <rect x="5" y="6" width="14" height="11" rx="2.5" fill="url(#brand-gradient)" opacity="0.85" transform="rotate(3 12 12)" />
-        <path d="M8.5 12h7M8.5 15h4.5" stroke="#fff" stroke-width="1.5" stroke-linecap="round" />
+      <svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M240 184h-8V57.9l9.67-2.08a8 8 0 1 0-3.35-15.64l-224 48A8 8 0 0 0 16 104a8 8 0 0 0 1.69-.18l6.31-1.35V184h-8a8 8 0 0 0 0 16h224a8 8 0 0 0 0-16m-56 0H72v-16h112Zm0-32H72v-16h112Z"
+        />
       </svg>
       <span>{t("appName")}</span>
     </div>
