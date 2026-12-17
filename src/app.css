@@ -724,8 +724,8 @@ textarea:focus-visible,
   position: sticky;
   top: 48px;
   z-index: 10;
-  background: var(--surface-dark);
-  color: var(--text-muted-dark);
+  background: #f7f8fa;
+  color: var(--ink);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
