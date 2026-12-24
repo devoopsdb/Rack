@@ -1,6 +1,6 @@
 [package]
 name = "rack"
-version = "1.0.0"
+version = "1.1.0"
 description = "Rack marketing materials stock manager"
 authors = ["Rack"]
 edition = "2021"
