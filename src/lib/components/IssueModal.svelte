@@ -10,6 +10,7 @@
   import { normalizePhone } from "../phone";
   import { foldKey } from "../sort";
   import AutocompleteInput from "./AutocompleteInput.svelte";
+  import ConfirmModal from "./ConfirmModal.svelte";
   import DateTimeField from "./DateTimeField.svelte";
   import Icon from "./Icon.svelte";
   import ItemThumb from "./ItemThumb.svelte";
@@ -35,7 +36,8 @@
   let recipientName = $state("");
   let recipientPosition = $state("");
   let recipientPhone = $state("");
-  let occurredAt = $state(toLocalIso(new Date()));
+  const initialOccurredAt = `${toLocalIso(new Date()).slice(0, 16)}:00`;
+  let occurredAt = $state(initialOccurredAt);
   let dateTimeError = $state("");
   let note = $state("");
   let recipientError = $state("");
@@ -47,6 +49,7 @@
   let saving = $state(false);
   let recipientPending = $state(false);
   let positionPending = $state(false);
+  let showDiscard = $state(false);
   const autoFill = createAutoFillTracker({ position: "", phone: "" });
   let matchedRecipientKey = "";
   let initialized = false;
@@ -62,6 +65,33 @@
 
   const itemsById = $derived(new Map(items.map((item) => [item.id, item])));
   const bulk = $derived(items.length > 1);
+  const dirty = $derived(
+    initialized &&
+      (recipientName !== "" ||
+        recipientPosition !== "" ||
+        recipientPhone !== "" ||
+        note !== "" ||
+        occurredAt !== initialOccurredAt ||
+        Boolean(dateTimeError) ||
+        lines.length !== items.length ||
+        lines.some((line) => line.quantity !== 1 || !itemsById.has(line.item_id))),
+  );
+
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (dirty) {
+      showDiscard = true;
+      return;
+    }
+    onclose();
+  }
+
+  function discardAndClose() {
+    showDiscard = false;
+    onclose();
+  }
 
   function availableFor(itemId: number): number {
     return itemsById.get(itemId)?.current_balance ?? 0;
@@ -192,9 +222,9 @@
 
 <Modal
   title={t("issueModalTitle")}
-  subtitle={t("issueModalSubtitle")}
   width={760}
-  {onclose}
+  initialFocus="#issue-recipient"
+  onclose={requestClose}
   closeDisabled={saving}
 >
   <form
@@ -205,7 +235,6 @@
     }}
   >
     <section class="form-section">
-      <h3 class="form-section-title">{t("issueModalSectionItems")}</h3>
       <div class="issue-lines">
         {#each lines as line (line.item_id)}
           {@const item = itemsById.get(line.item_id)}
@@ -251,7 +280,6 @@
     </section>
 
     <section class="form-section">
-      <h3 class="form-section-title">{t("issueModalSectionRecipient")}</h3>
       <div class="field">
         <label for="issue-recipient">{t("issueModalRecipient")}</label>
         <AutocompleteInput
@@ -329,7 +357,6 @@
           id="issue-note"
           class="input textarea"
           maxlength="500"
-          placeholder={t("fieldNotePlaceholder")}
           bind:value={note}
         ></textarea>
         {#if noteError}
@@ -343,7 +370,7 @@
     {/if}
 
     <footer class="modal-footer">
-      <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => onclose()}>
+      <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => requestClose()}>
         {t("commonCancel")}
       </button>
       <button type="submit" class="btn btn-primary" disabled={savingBlocked}>
@@ -352,3 +379,13 @@
     </footer>
   </form>
 </Modal>
+
+{#if showDiscard}
+  <ConfirmModal
+    title={t("discardChangesTitle")}
+    message={t("discardChangesMessage")}
+    confirmLabel={t("discardChangesConfirm")}
+    onconfirm={discardAndClose}
+    oncancel={() => (showDiscard = false)}
+  />
+{/if}

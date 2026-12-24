@@ -343,6 +343,9 @@ pub fn update_item(
     let name = validate_display_name(&input.name, 250, lang, Key::NameRequired)?;
     let category_display =
         validate_display_name(&input.category_name, 150, lang, Key::CategoryRequired)?;
+    if !(0..=MAX_QUANTITY).contains(&input.current_balance) {
+        return Err(AppError::validation_key(lang, Key::InvalidQuantity));
+    }
     let old_file: Option<String> = conn
         .query_row(
             "SELECT image_file FROM items WHERE id = ?1",
@@ -388,8 +391,16 @@ pub fn update_item(
         let now = now_local_iso();
         let updated = tx
             .execute(
-                "UPDATE items SET name = ?1, name_norm = ?2, category_id = ?3, image_file = ?4, updated_at = ?5 WHERE id = ?6",
-                params![name, name_key, category_id, new_file.as_deref(), now, id],
+                "UPDATE items SET name = ?1, name_norm = ?2, category_id = ?3, image_file = ?4, current_balance = ?5, updated_at = ?6 WHERE id = ?7",
+                params![
+                    name,
+                    name_key,
+                    category_id,
+                    new_file.as_deref(),
+                    input.current_balance,
+                    now,
+                    id
+                ],
             )
             .map_err(|err| {
                 if err.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
@@ -765,6 +776,81 @@ pub fn issue_items(
         operation_id
     };
     get_operation(conn, operation_id, lang)
+}
+
+pub fn cancel_operation(conn: &mut Connection, id: i64, lang: Lang) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| db_err(lang))?;
+    let kind_raw: Option<String> = tx
+        .query_row(
+            "SELECT kind FROM operations WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| db_err(lang))?;
+    let kind = match kind_raw.as_deref() {
+        Some("inflow") => OperationKind::Inflow,
+        Some("outflow") => OperationKind::Outflow,
+        Some(_) => return Err(db_err(lang)),
+        None => return Err(AppError::of(ErrorCode::NotFound, lang)),
+    };
+    let lines: Vec<(Option<i64>, i64)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT item_id, quantity FROM operation_lines WHERE operation_id = ?1 ORDER BY id ASC",
+            )
+            .map_err(|_| db_err(lang))?;
+        let mapped = stmt
+            .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|_| db_err(lang))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| db_err(lang))?
+    };
+    let now = now_local_iso();
+    for (item_id, quantity) in lines {
+        let Some(item_id) = item_id else {
+            continue;
+        };
+        match kind {
+            OperationKind::Inflow => {
+                let changed = tx
+                    .execute(
+                        "UPDATE items SET current_balance = current_balance - ?1, updated_at = ?2 WHERE id = ?3 AND current_balance >= ?1",
+                        params![quantity, now, item_id],
+                    )
+                    .map_err(|_| db_err(lang))?;
+                if changed == 0 {
+                    return Err(AppError::with_key(
+                        ErrorCode::InsufficientStock,
+                        lang,
+                        Key::CancelInsufficientStock,
+                    ));
+                }
+            }
+            OperationKind::Outflow => {
+                let changed = tx
+                    .execute(
+                        "UPDATE items SET current_balance = current_balance + ?1, updated_at = ?2 WHERE id = ?3",
+                        params![quantity, now, item_id],
+                    )
+                    .map_err(|_| db_err(lang))?;
+                if changed == 0 {
+                    return Err(AppError::of(ErrorCode::NotFound, lang));
+                }
+            }
+        }
+    }
+    let deleted = tx
+        .execute("DELETE FROM operations WHERE id = ?1", params![id])
+        .map_err(|_| db_err(lang))?;
+    if deleted == 0 {
+        return Err(AppError::of(ErrorCode::NotFound, lang));
+    }
+    tx.commit().map_err(|_| db_err(lang))?;
+    Ok(())
 }
 
 pub(crate) fn load_all_operations(
@@ -1177,6 +1263,7 @@ mod tests {
             UpdateItemInput {
                 name: "poster".into(),
                 category_name: "Journals".into(),
+                current_balance: 10,
                 image_source_path: None,
                 remove_image: false,
             },
@@ -1191,6 +1278,7 @@ mod tests {
             UpdateItemInput {
                 name: "A5 Journal 2026".into(),
                 category_name: "Booklets".into(),
+                current_balance: 10,
                 image_source_path: None,
                 remove_image: false,
             },
@@ -1224,6 +1312,7 @@ mod tests {
             UpdateItemInput {
                 name: "A5 Journal 2026".into(),
                 category_name: "Booklets".into(),
+                current_balance: 10,
                 image_source_path: Some(src.to_string_lossy().to_string()),
                 remove_image: false,
             },
@@ -1240,6 +1329,7 @@ mod tests {
             UpdateItemInput {
                 name: "A5 Journal 2026".into(),
                 category_name: "Booklets".into(),
+                current_balance: 10,
                 image_source_path: Some(src.to_string_lossy().to_string()),
                 remove_image: false,
             },
@@ -1256,6 +1346,7 @@ mod tests {
             UpdateItemInput {
                 name: "A5 Journal 2026".into(),
                 category_name: "Booklets".into(),
+                current_balance: 10,
                 image_source_path: None,
                 remove_image: true,
             },
@@ -1266,6 +1357,332 @@ mod tests {
         assert!(removed.image_file.is_none());
         assert!(!Path::new(&second_file).exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn update_item_changes_current_balance_silently_and_validates_bounds() {
+        let mut conn = open_memory();
+        let created = item(&mut conn, "A5 Journal", "Journals", 10);
+        let updated = update_item(
+            &mut conn,
+            created.id,
+            UpdateItemInput {
+                name: "A5 Journal".into(),
+                category_name: "Journals".into(),
+                current_balance: 7,
+                image_source_path: None,
+                remove_image: false,
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        assert_eq!(updated.current_balance, 7);
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 1);
+        assert_eq!(journal.items[0].total_quantity, 10);
+
+        for bad in [-1, 1_000_000] {
+            let err = update_item(
+                &mut conn,
+                created.id,
+                UpdateItemInput {
+                    name: "A5 Journal".into(),
+                    category_name: "Journals".into(),
+                    current_balance: bad,
+                    image_source_path: None,
+                    remove_image: false,
+                },
+                Path::new(""),
+                Lang::En,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "validation");
+        }
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 7);
+    }
+
+    #[test]
+    fn cancel_operation_restores_stock_and_deletes_record() {
+        let mut conn = open_memory();
+        let a = item(&mut conn, "A5", "Journals", 10);
+        let inflow = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: a.id,
+                quantity: 5,
+                occurred_at: past(),
+                note: Some("delivery".into()),
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 15);
+
+        cancel_operation(&mut conn, inflow.id, Lang::En).unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 10);
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 1);
+        assert!(journal.items.iter().all(|op| op.id != inflow.id));
+        let line_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM operation_lines WHERE operation_id = ?1",
+                params![inflow.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(line_count, 0);
+
+        let outflow = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 3,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: None,
+                recipient_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 7);
+        cancel_operation(&mut conn, outflow.id, Lang::En).unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 10);
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 1);
+        assert!(journal.items.iter().all(|op| op.id != outflow.id));
+
+        let missing = cancel_operation(&mut conn, inflow.id, Lang::En).unwrap_err();
+        assert_eq!(missing.code, "not_found");
+    }
+
+    #[test]
+    fn cancel_operation_restores_bulk_outflow_atomically() {
+        let mut conn = open_memory();
+        let a = item(&mut conn, "A5", "Journals", 10);
+        let b = item(&mut conn, "Poster", "Posters", 8);
+        let outflow = issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![
+                    crate::models::IssueLineInput {
+                        item_id: a.id,
+                        quantity: 3,
+                    },
+                    crate::models::IssueLineInput {
+                        item_id: b.id,
+                        quantity: 4,
+                    },
+                ],
+                recipient_name: "Team".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: None,
+                recipient_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let before = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(
+            before
+                .items
+                .iter()
+                .find(|i| i.id == a.id)
+                .unwrap()
+                .current_balance,
+            7
+        );
+        assert_eq!(
+            before
+                .items
+                .iter()
+                .find(|i| i.id == b.id)
+                .unwrap()
+                .current_balance,
+            4
+        );
+
+        cancel_operation(&mut conn, outflow.id, Lang::En).unwrap();
+        let after = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(
+            after
+                .items
+                .iter()
+                .find(|i| i.id == a.id)
+                .unwrap()
+                .current_balance,
+            10
+        );
+        assert_eq!(
+            after
+                .items
+                .iter()
+                .find(|i| i.id == b.id)
+                .unwrap()
+                .current_balance,
+            8
+        );
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 2);
+        assert!(journal
+            .items
+            .iter()
+            .all(|op| op.kind == OperationKind::Inflow));
+    }
+
+    #[test]
+    fn cancel_operation_blocks_insufficient_inflow_and_rolls_back_all_lines() {
+        let mut conn = open_memory();
+        let a = item(&mut conn, "A5", "Journals", 10);
+        let initial_id = list_operations(&conn, &OperationFilter::default(), Lang::En)
+            .unwrap()
+            .items[0]
+            .id;
+        issue_items(
+            &mut conn,
+            IssueInput {
+                lines: vec![crate::models::IssueLineInput {
+                    item_id: a.id,
+                    quantity: 7,
+                }],
+                recipient_name: "Marketing".into(),
+                occurred_at: past(),
+                note: None,
+                recipient_position: None,
+                recipient_phone: None,
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 3);
+        let err = cancel_operation(&mut conn, initial_id, Lang::En).unwrap_err();
+        assert_eq!(err.code, "insufficient_stock");
+        assert_eq!(err.message, "Insufficient stock to cancel this inflow");
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 3);
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert!(journal.items.iter().any(|op| op.id == initial_id));
+
+        let c1 = item(&mut conn, "C1", "Cat", 10);
+        let c2 = item(&mut conn, "C2", "Cat", 10);
+        conn.execute(
+            "INSERT INTO operations (kind, occurred_at, created_at) VALUES ('inflow', ?1, ?1)",
+            params![past()],
+        )
+        .unwrap();
+        let multi_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity) VALUES (?1, ?2, 'C1', 'Cat', 8)",
+            params![multi_id, c1.id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO operation_lines (operation_id, item_id, item_name_snapshot, category_name_snapshot, quantity) VALUES (?1, ?2, 'C2', 'Cat', 12)",
+            params![multi_id, c2.id],
+        )
+        .unwrap();
+        let err = cancel_operation(&mut conn, multi_id, Lang::En).unwrap_err();
+        assert_eq!(err.code, "insufficient_stock");
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(
+            stock
+                .items
+                .iter()
+                .find(|i| i.id == c1.id)
+                .unwrap()
+                .current_balance,
+            10
+        );
+        assert_eq!(
+            stock
+                .items
+                .iter()
+                .find(|i| i.id == c2.id)
+                .unwrap()
+                .current_balance,
+            10
+        );
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        let multi = journal.items.iter().find(|op| op.id == multi_id).unwrap();
+        assert_eq!(multi.lines.len(), 2);
+    }
+
+    #[test]
+    fn cancel_operation_skips_deleted_item_line_and_restores_last_supplier_fallback() {
+        let mut conn = open_memory();
+        let created = create_item(
+            &mut conn,
+            CreateItemInput {
+                name: "A5".into(),
+                category_name: "Journals".into(),
+                initial_quantity: 0,
+                image_source_path: None,
+                supplier_name: None,
+                supplier_phone: None,
+            },
+            Path::new(""),
+            Lang::En,
+        )
+        .unwrap();
+        let earlier = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: created.id,
+                quantity: 5,
+                occurred_at: past(),
+                note: None,
+                supplier_name: Some("PaperCo".into()),
+                supplier_phone: Some("0501234567".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let newer = replenish_item(
+            &mut conn,
+            ReplenishInput {
+                item_id: created.id,
+                quantity: 2,
+                occurred_at: "2025-01-16T10:30:00".into(),
+                note: None,
+                supplier_name: Some("NewCo".into()),
+                supplier_phone: Some("0559876543".into()),
+            },
+            Lang::En,
+        )
+        .unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 7);
+        assert_eq!(stock.items[0].last_supplier_name.as_deref(), Some("NewCo"));
+
+        cancel_operation(&mut conn, newer.id, Lang::En).unwrap();
+        let stock = list_stock(&conn, &StockFilter::default(), Path::new(""), Lang::En).unwrap();
+        assert_eq!(stock.items[0].current_balance, 5);
+        assert_eq!(
+            stock.items[0].last_supplier_name.as_deref(),
+            Some("PaperCo")
+        );
+        assert_eq!(
+            stock.items[0].last_supplier_phone.as_deref(),
+            Some("+994 50 123 45 67")
+        );
+
+        delete_item(&mut conn, created.id, Path::new(""), Lang::En).unwrap();
+        cancel_operation(&mut conn, earlier.id, Lang::En).unwrap();
+        let journal = list_operations(&conn, &OperationFilter::default(), Lang::En).unwrap();
+        assert_eq!(journal.total, 0);
     }
 
     #[test]

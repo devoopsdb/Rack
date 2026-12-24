@@ -68,6 +68,7 @@ pub fn run() {
             commands::replenish_item,
             commands::issue_items,
             commands::list_operations,
+            commands::cancel_operation,
             commands::search_dictionary,
             commands::search_items,
             commands::search_recipients,

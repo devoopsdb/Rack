@@ -10,6 +10,7 @@
   import { normalizePhone } from "../phone";
   import { foldKey } from "../sort";
   import AutocompleteInput from "./AutocompleteInput.svelte";
+  import ConfirmModal from "./ConfirmModal.svelte";
   import DateTimeField from "./DateTimeField.svelte";
   import ItemThumb from "./ItemThumb.svelte";
   import Modal from "./Modal.svelte";
@@ -25,7 +26,8 @@
   let { item, onclose, onsuccess }: Props = $props();
 
   let quantity = $state(1);
-  let occurredAt = $state(toLocalIso(new Date()));
+  const initialOccurredAt = untrack(() => `${toLocalIso(new Date()).slice(0, 16)}:00`);
+  let occurredAt = $state(initialOccurredAt);
   let dateTimeError = $state("");
   let note = $state("");
   let noteError = $state("");
@@ -42,9 +44,34 @@
   let matchedSupplierKey = initialSupplierName ? foldKey(initialSupplierName) : "";
   let submitError = $state("");
   let saving = $state(false);
+  let showDiscard = $state(false);
 
   const savingBlocked = $derived(saving || supplierPending);
   const newBalance = $derived(item.current_balance + quantity);
+  const dirty = $derived(
+    quantity !== 1 ||
+      occurredAt !== initialOccurredAt ||
+      note !== "" ||
+      supplierName !== initialSupplierName ||
+      supplierPhone !== initialSupplierPhone ||
+      Boolean(dateTimeError),
+  );
+
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (dirty) {
+      showDiscard = true;
+      return;
+    }
+    onclose();
+  }
+
+  function discardAndClose() {
+    showDiscard = false;
+    onclose();
+  }
 
   function applySupplierAutoFill(found: SupplierSuggestion) {
     supplierName = found.name;
@@ -131,7 +158,7 @@
 <Modal
   title={t("replenishModalTitle")}
   width={640}
-  {onclose}
+  onclose={requestClose}
   closeDisabled={saving}
 >
   <form
@@ -152,100 +179,89 @@
       </div>
     </div>
 
-    <section class="form-section">
-      <h3 class="form-section-title">{t("itemModalSectionSupply")}</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="replenish-supplier">
-            {t("itemModalSupplier")}
-            <span class="optional-label">{t("commonOptional")}</span>
-          </label>
-          <AutocompleteInput
-            id="replenish-supplier"
-            bind:value={supplierName}
-            ariaLabel={t("itemModalSupplier")}
-            loadingText={t("commonLoading")}
-            emptyText={t("commonNoMatches")}
-            fetchOptions={async (query) =>
-              (await searchSuppliers(query)).map((found) => ({
-                value: found.name,
-                hint: found.contact_phone ?? "",
-                meta: found,
-              }))
+    <div class="form-grid">
+      <div class="field">
+        <label for="replenish-supplier">
+          {t("itemModalSupplier")}
+          <span class="optional-label">{t("commonOptional")}</span>
+        </label>
+        <AutocompleteInput
+          id="replenish-supplier"
+          bind:value={supplierName}
+          ariaLabel={t("itemModalSupplier")}
+          loadingText={t("commonLoading")}
+          emptyText={t("commonNoMatches")}
+          fetchOptions={async (query) =>
+            (await searchSuppliers(query)).map((found) => ({
+              value: found.name,
+              hint: found.contact_phone ?? "",
+              meta: found,
+            }))
+          }
+          onSelect={selectSupplierOption}
+          onExactMatchChange={(option) => {
+            if (option?.meta) {
+              applySupplierAutoFill(option.meta as SupplierSuggestion);
+            } else {
+              clearSupplierAutoFill();
             }
-            onSelect={selectSupplierOption}
-            onExactMatchChange={(option) => {
-              if (option?.meta) {
-                applySupplierAutoFill(option.meta as SupplierSuggestion);
-              } else {
-                clearSupplierAutoFill();
-              }
-            }}
-            onPendingChange={(pending) => {
-              supplierPending = pending;
-            }}
-          />
-        </div>
-        <PhoneInput
-          id="replenish-supplier-phone"
-          label={t("itemModalSupplierPhone")}
-          optionalLabel={t("commonOptional")}
-          bind:value={supplierPhone}
-          invalid={Boolean(supplierError)}
-          ariaLabel={t("itemModalSupplierPhone")}
+          }}
+          onPendingChange={(pending) => {
+            supplierPending = pending;
+          }}
         />
       </div>
-      {#if supplierError}
-        <p class="field-error" role="alert">{supplierError}</p>
+      <PhoneInput
+        id="replenish-supplier-phone"
+        label={t("itemModalSupplierPhone")}
+        optionalLabel={t("commonOptional")}
+        bind:value={supplierPhone}
+        invalid={Boolean(supplierError)}
+        error={supplierError}
+        ariaLabel={t("itemModalSupplierPhone")}
+      />
+    </div>
+
+    <div class="field">
+      <span class="field-label">{t("fieldQuantity")}</span>
+      <QuantityStepper
+        bind:value={quantity}
+        min={1}
+        max={999999}
+        label={t("fieldQuantity")}
+        invalidMessage={t("replenishModalQtyInvalid")}
+      />
+    </div>
+    <div class="summary-preview" aria-live="polite">
+      <span>{t("itemModalCurrentStock")}: <strong>{item.current_balance}</strong></span>
+      <span>+</span>
+      <strong>{quantity}</strong>
+      <span>=</span>
+      <strong>{newBalance}</strong>
+      <span>{t("commonPcs")}</span>
+    </div>
+
+    <DateTimeField bind:value={occurredAt} bind:error={dateTimeError} />
+
+    <div class="field">
+      <label for="replenish-note">{t("fieldNote")}</label>
+      <textarea
+        id="replenish-note"
+        class="input textarea"
+        maxlength="500"
+        bind:value={note}
+      ></textarea>
+      {#if noteError}
+        <p class="field-error" role="alert">{noteError}</p>
       {/if}
-    </section>
-
-    <section class="form-section">
-      <h3 class="form-section-title">{t("itemModalSectionStock")}</h3>
-      <div class="field">
-        <span class="field-label">{t("fieldQuantity")}</span>
-        <QuantityStepper
-          bind:value={quantity}
-          min={1}
-          max={999999}
-          label={t("fieldQuantity")}
-          invalidMessage={t("replenishModalQtyInvalid")}
-        />
-      </div>
-      <div class="summary-preview" aria-live="polite">
-        <span>{t("itemModalCurrentStock")}: <strong>{item.current_balance}</strong></span>
-        <span>+</span>
-        <strong>{quantity}</strong>
-        <span>=</span>
-        <strong>{newBalance}</strong>
-        <span>{t("commonPcs")}</span>
-      </div>
-    </section>
-
-    <section class="form-section">
-      <DateTimeField bind:value={occurredAt} bind:error={dateTimeError} />
-
-      <div class="field">
-        <label for="replenish-note">{t("fieldNote")}</label>
-        <textarea
-          id="replenish-note"
-          class="input textarea"
-          maxlength="500"
-          placeholder={t("fieldNotePlaceholder")}
-          bind:value={note}
-        ></textarea>
-        {#if noteError}
-          <p class="field-error" role="alert">{noteError}</p>
-        {/if}
-      </div>
-    </section>
+    </div>
 
     {#if submitError}
       <p class="form-error" role="alert">{submitError}</p>
     {/if}
 
     <footer class="modal-footer">
-      <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => onclose()}>
+      <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => requestClose()}>
         {t("commonCancel")}
       </button>
       <button type="submit" class="btn btn-primary" disabled={savingBlocked}>
@@ -254,3 +270,13 @@
     </footer>
   </form>
 </Modal>
+
+{#if showDiscard}
+  <ConfirmModal
+    title={t("discardChangesTitle")}
+    message={t("discardChangesMessage")}
+    confirmLabel={t("discardChangesConfirm")}
+    onconfirm={discardAndClose}
+    oncancel={() => (showDiscard = false)}
+  />
+{/if}

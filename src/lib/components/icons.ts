@@ -25,6 +25,7 @@ export const ICONS = {
   filter: "M4 5h16l-6 7v6l-4 2v-8L4 5Z",
   close: "M6 6l12 12M18 6 6 18",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+  undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   warning: "M12 4 3 20h18L12 4Zm0 6v5m0 3v.5",
   sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z",
   arrowLeft: "m14 6-6 6 6 6",

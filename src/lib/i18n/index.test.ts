@@ -15,6 +15,26 @@ describe("i18n", () => {
     }
   });
 
+  it("should remove obsolete duplicated-copy keys from all locales", () => {
+    const obsolete = [
+      "itemModalSectionItem",
+      "itemModalSectionSupply",
+      "itemModalSectionStock",
+      "itemModalCategoryHint",
+      "itemModalExistingItemHint",
+      "itemModalNamePlaceholder",
+      "issueModalSubtitle",
+      "issueModalSectionItems",
+      "issueModalSectionRecipient",
+      "fieldNotePlaceholder",
+    ];
+    for (const key of obsolete) {
+      expect(Object.prototype.hasOwnProperty.call(az, key), `az.${key}`).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(ru, key), `ru.${key}`).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(en, key), `en.${key}`).toBe(false);
+    }
+  });
+
   it("should switch locale and update document lang", () => {
     setLocale("ru");
     expect(getLocale()).toBe("ru");

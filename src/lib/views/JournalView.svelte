@@ -1,9 +1,10 @@
 <script lang="ts">
   import { searchDictionary } from "../api/dictionaries";
-  import { listOperations } from "../api/operations";
+  import { cancelOperation, listOperations } from "../api/operations";
   import type { OperationRecord } from "../api/types";
   import { colorForName } from "../chart";
   import AutocompleteInput from "../components/AutocompleteInput.svelte";
+  import ConfirmModal from "../components/ConfirmModal.svelte";
   import DatePicker from "../components/DatePicker.svelte";
   import EmptyIllustration from "../components/EmptyIllustration.svelte";
   import Icon from "../components/Icon.svelte";
@@ -32,6 +33,8 @@
   let loadingMore = $state(false);
   let hasLoaded = $state(false);
   let loadError = $state(false);
+  let cancelTarget = $state<OperationRecord | null>(null);
+  let cancelling = $state(false);
   let requestId = 0;
 
   const filterActive = $derived(
@@ -79,6 +82,25 @@
         loading = false;
         loadingMore = false;
       }
+    }
+  }
+
+  async function confirmCancel() {
+    if (!cancelTarget) {
+      return;
+    }
+    const target = cancelTarget;
+    cancelling = true;
+    try {
+      await cancelOperation(target.id);
+      cancelTarget = null;
+      onnotify(t("journalCancelToast"), "success");
+      await loadOperations(true);
+    } catch (err) {
+      cancelTarget = null;
+      onnotify(err instanceof Error ? err.message : t("journalCancelError"), "error");
+    } finally {
+      cancelling = false;
     }
   }
 
@@ -206,6 +228,7 @@
               <th scope="col" class="numeric">{t("journalTotalQty")}</th>
               <th scope="col">{t("journalRecipient")}</th>
               <th scope="col">{t("journalNote")}</th>
+              <th scope="col" class="actions-col">{t("commonActions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -263,6 +286,18 @@
                 <td>
                   <span class="clamp-cell" title={op.note ?? ""}>{op.note ?? "—"}</span>
                 </td>
+                <td class="actions-col">
+                  <button
+                    type="button"
+                    class="btn btn-quiet btn-small journal-cancel-btn"
+                    aria-label={t("journalCancelAria", { id: op.id })}
+                    title={t("journalCancelAria", { id: op.id })}
+                    onclick={() => (cancelTarget = op)}
+                  >
+                    <Icon name="undo" size={14} />
+                    {t("journalCancelAction")}
+                  </button>
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -283,3 +318,14 @@
     {/if}
   </section>
 </div>
+
+{#if cancelTarget}
+  <ConfirmModal
+    title={t("journalCancelConfirmTitle")}
+    message={t("journalCancelConfirmMessage")}
+    confirmLabel={t("journalCancelConfirmAction")}
+    busy={cancelling}
+    onconfirm={confirmCancel}
+    oncancel={() => (cancelTarget = null)}
+  />
+{/if}

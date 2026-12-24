@@ -9,6 +9,7 @@
     title: string;
     subtitle?: string;
     width?: number;
+    initialFocus?: string;
     onclose: () => void;
     closeDisabled?: boolean;
     children: Snippet;
@@ -18,6 +19,7 @@
     title,
     subtitle = "",
     width = 720,
+    initialFocus = "",
     onclose,
     closeDisabled = false,
     children,
@@ -43,7 +45,10 @@
     previousFocus = document.activeElement as HTMLElement | null;
     pushModal(id);
     const body = dialogEl?.querySelector<HTMLElement>(".modal-body") ?? null;
-    const target = focusables(body)[0] ?? dialogEl;
+    const preferred = initialFocus
+      ? dialogEl?.querySelector<HTMLElement>(initialFocus) ?? null
+      : null;
+    const target = preferred ?? focusables(body)[0] ?? dialogEl;
     target?.focus();
     return () => {
       popModal(id);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { StockItem } from "../api/types";
 import { colorForName } from "../chart";
@@ -78,7 +78,86 @@ describe("ItemModal", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Replace image" })).toBeTruthy(),
     );
-    expect(screen.queryByRole("button", { name: "Remove image" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove image" })).toBeTruthy();
+  });
+
+  it("should guard dirty close from header and backdrop", async () => {
+    const onclose = vi.fn();
+    render(ItemModal, {
+      props: { item: null, onclose, onsaved: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Draft" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    expect(onclose).not.toHaveBeenCalled();
+    let dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Cancel" }));
+
+    const overlay = document.querySelector(".modal-overlay") as HTMLElement;
+    await fireEvent.click(overlay);
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    expect(onclose).not.toHaveBeenCalled();
+    dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Discard changes" }));
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("should not show discard guard while saving", async () => {
+    let resolveCreate: (value: unknown) => void = () => {};
+    invokeMock.mockImplementation((command) => {
+      if (command === "create_item") {
+        return new Promise((resolve) => {
+          resolveCreate = resolve;
+        });
+      }
+      if (command.startsWith("search_")) {
+        return Promise.resolve([]);
+      }
+      return Promise.resolve({});
+    });
+    const onclose = vi.fn();
+    render(ItemModal, {
+      props: { item: null, onclose, onsaved: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "New item" } });
+    await fireEvent.input(screen.getByLabelText("Category"), { target: { value: "Journals" } });
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("create_item", expect.anything()));
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    expect(onclose).not.toHaveBeenCalled();
+    resolveCreate({});
+  });
+
+  it("should omit redundant headings and helper copy", () => {
+    const { container } = render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    expect(container.querySelectorAll("h3")).toHaveLength(0);
+    expect(screen.queryByText("Choose an existing category or type a new one.")).toBeNull();
+    expect(screen.queryByText("Supply")).toBeNull();
+    expect(screen.queryByText("Stock and image")).toBeNull();
+  });
+
+  it("should guard dirty item form close with discard confirmation", async () => {
+    const onclose = vi.fn();
+    render(ItemModal, {
+      props: { item: null, onclose, onsaved: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Draft" } });
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    expect(onclose).not.toHaveBeenCalled();
+    let dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Draft");
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Discard changes" }));
+    expect(onclose).toHaveBeenCalled();
   });
 
   it("should submit create payload with default initial quantity and nullable supplier fields", async () => {
@@ -209,7 +288,7 @@ describe("ItemModal", () => {
     render(ItemModal, {
       props: { item, onclose: vi.fn(), onsaved },
     });
-    expect(screen.getByText("Current stock")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Current stock").value).toBe("10");
     expect(screen.queryByText("Initial quantity")).toBeNull();
     await waitEnabled("Save");
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -219,12 +298,91 @@ describe("ItemModal", () => {
         input: {
           name: "A5 Journal",
           category_name: "Journals",
+          current_balance: 10,
           image_source_path: null,
           remove_image: false,
         },
       }),
     );
     expect(onsaved).toHaveBeenCalledWith("itemModalSavedToast");
+  });
+
+  it("should save corrected current stock silently without creating an operation", async () => {
+    const onsaved = vi.fn();
+    render(ItemModal, {
+      props: { item, onclose: vi.fn(), onsaved },
+    });
+    const stock = screen.getByLabelText<HTMLInputElement>("Current stock");
+    await fireEvent.input(stock, { target: { value: "7" } });
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("update_item", {
+        id: 1,
+        input: expect.objectContaining({ current_balance: 7 }),
+      }),
+    );
+    expect(invokeMock.mock.calls.some(([command]) => command === "create_item" || command === "replenish_item" || command === "issue_items")).toBe(false);
+    expect(onsaved).toHaveBeenCalledWith("itemModalSavedToast");
+  });
+
+  it("should block invalid current stock in edit mode", async () => {
+    const onsaved = vi.fn();
+    render(ItemModal, {
+      props: { item, onclose: vi.fn(), onsaved },
+    });
+    const stock = screen.getByLabelText<HTMLInputElement>("Current stock");
+    await fireEvent.input(stock, { target: { value: "1000000" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(screen.getByText("Enter a quantity from 0 to 999999")).toBeTruthy(),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith("update_item", expect.anything());
+    expect(onsaved).not.toHaveBeenCalled();
+  });
+
+  it("should not query item suggestions or show existing hint in edit mode", async () => {
+    render(ItemModal, {
+      props: { item, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    const name = screen.getByLabelText<HTMLInputElement>("Name");
+    await fireEvent.focus(name);
+    await fireEvent.input(name, { target: { value: "A5 Journal" } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(invokeMock).not.toHaveBeenCalledWith("search_items", expect.anything());
+    expect(screen.queryByText(/already exists/i)).toBeNull();
+  });
+
+  it("should remove a freshly picked image in create mode without sending remove_image", async () => {
+    vi.mocked(open).mockResolvedValueOnce("C:/tmp/pic.png");
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "preview_image") {
+        return "data:image/png;base64,AA==";
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(ItemModal, {
+      props: { item: null, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Choose image" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Replace image" })).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Remove image" }));
+    expect(screen.getByRole("button", { name: "Choose image" })).toBeTruthy();
+    expect(document.querySelector(".image-preview img")).toBeNull();
+    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "New item" } });
+    await fireEvent.input(screen.getByLabelText("Category"), { target: { value: "Journals" } });
+    await waitEnabled("Save");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("create_item", {
+        input: expect.objectContaining({ image_source_path: null }),
+      }),
+    );
+    const createCall = invokeMock.mock.calls.find(([command]) => command === "create_item");
+    expect((createCall?.[1] as { input?: Record<string, unknown> } | undefined)?.input?.remove_image).toBeUndefined();
   });
 
   it("should not overwrite manual category or supplier phone when a delayed exact match resolves", async () => {
@@ -414,6 +572,70 @@ describe("ItemModal", () => {
 });
 
 describe("IssueModal", () => {
+  it("should focus the recipient combobox on open", async () => {
+    render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByLabelText("Recipient")),
+    );
+  });
+
+  it("should layer autocomplete suggestions above modal content", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "search_recipients") {
+        return [{ id: 5, name: "Marketing", position: "Manager", contact_phone: null }];
+      }
+      if (command.startsWith("search_")) {
+        return [];
+      }
+      return {};
+    });
+    render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Recipient"), { target: { value: "M" } });
+    await waitFor(() => expect(document.querySelector(".autocomplete-list")).toBeTruthy(), {
+      timeout: 1500,
+    });
+    const list = document.querySelector(".autocomplete-list") as HTMLElement;
+    expect(list.style.position).toBe("fixed");
+    expect(Number(list.style.zIndex)).toBeGreaterThan(6);
+  });
+
+  it("should close an untouched issue modal without discard confirmation", async () => {
+    const onclose = vi.fn();
+    render(IssueModal, {
+      props: { items: [item], onclose, onsuccess: vi.fn() },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("should guard dirty issue form close with discard confirmation", async () => {
+    const onclose = vi.fn();
+    render(IssueModal, {
+      props: { items: [item], onclose, onsuccess: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Recipient"), { target: { value: "Marketing" } });
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    expect(onclose).not.toHaveBeenCalled();
+    const dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Discard changes" }));
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("should omit redundant headings, subtitle and note placeholder", () => {
+    const { container } = render(IssueModal, {
+      props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    expect(screen.queryByText("Choose recipient and quantities")).toBeNull();
+    expect(container.querySelectorAll("h3")).toHaveLength(0);
+    expect(screen.getByLabelText("Note").getAttribute("placeholder")).toBeNull();
+  });
+
   it("should use the shared category color for chips", async () => {
     const { unmount } = render(IssueModal, {
       props: { items: [item], onclose: vi.fn(), onsuccess: vi.fn() },
@@ -651,6 +873,56 @@ describe("IssueModal", () => {
 });
 
 describe("ReplenishModal", () => {
+  it("should layer date and time popovers above modal content", async () => {
+    render(ReplenishModal, {
+      props: { item, onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Choose date" }));
+    const datePopover = document.querySelector(".date-popover") as HTMLElement | null;
+    expect(datePopover).toBeTruthy();
+    expect(datePopover?.style.position).toBe("fixed");
+    expect(Number(datePopover?.style.zIndex)).toBeGreaterThan(6);
+    await fireEvent.click(screen.getByRole("button", { name: "Choose time" }));
+    const timePopover = document.querySelector(".time-popover") as HTMLElement | null;
+    expect(timePopover).toBeTruthy();
+    expect(timePopover?.style.position).toBe("fixed");
+    expect(Number(timePopover?.style.zIndex)).toBeGreaterThan(6);
+  });
+
+  it("should close an untouched replenish modal without discard confirmation", async () => {
+    const onclose = vi.fn();
+    render(ReplenishModal, {
+      props: { item, onclose, onsuccess: vi.fn() },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("should guard dirty replenish form close with discard confirmation", async () => {
+    const onclose = vi.fn();
+    render(ReplenishModal, {
+      props: { item, onclose, onsuccess: vi.fn() },
+    });
+    await fireEvent.input(screen.getByLabelText("Note"), { target: { value: "changed" } });
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByText("Discard changes?")).toBeTruthy());
+    expect(onclose).not.toHaveBeenCalled();
+    const dialogs = screen.getAllByRole("dialog");
+    await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole("button", { name: "Discard changes" }));
+    expect(onclose).toHaveBeenCalled();
+  });
+
+  it("should omit redundant headings and note placeholder", () => {
+    const { container } = render(ReplenishModal, {
+      props: { item, onclose: vi.fn(), onsuccess: vi.fn() },
+    });
+    expect(container.querySelectorAll("h3")).toHaveLength(0);
+    expect(screen.queryByText("Supply")).toBeNull();
+    expect(screen.queryByText("Stock and image")).toBeNull();
+    expect(screen.getByLabelText("Note").getAttribute("placeholder")).toBeNull();
+  });
+
   it("should keep the modal open when Escape closes the date popover", async () => {
     const onclose = vi.fn();
     render(ReplenishModal, {

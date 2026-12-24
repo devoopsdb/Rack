@@ -158,6 +158,17 @@ pub async fn issue_items(
 }
 
 #[tauri::command]
+pub async fn cancel_operation(state: State<'_, AppState>, id: i64) -> Result<(), AppError> {
+    let db = state.db.clone();
+    let lang = settings::current_lang(&state.lang);
+    blocking(lang, move || {
+        let mut conn = db.lock().map_err(|_| lock_error(lang))?;
+        queries::cancel_operation(&mut conn, id, lang)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_operations(
     state: State<'_, AppState>,
     filter: OperationFilter,

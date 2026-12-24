@@ -1,6 +1,7 @@
 <script lang="ts">
   import { MONTH_KEYS, WEEKDAY_KEYS } from "../i18n/calendar";
   import { t } from "../i18n/index.svelte";
+  import { anchoredPopover } from "../popover";
   import {
     formatDisplayDate,
     isValidDateIso,
@@ -35,6 +36,7 @@
   let errorKind = $state<"required" | "invalid" | "future" | null>(null);
   let open = $state(false);
   let root = $state<HTMLDivElement | null>(null);
+  let anchorEl = $state<HTMLDivElement | null>(null);
   let viewYear = $state(new Date().getFullYear());
   let viewMonth = $state(new Date().getMonth());
 
@@ -150,7 +152,7 @@
 <svelte:window onkeydowncapture={onWindowKeydown} />
 
 <div class="date-field" bind:this={root}>
-  <div class="date-input-row">
+  <div class="date-input-row" bind:this={anchorEl}>
     <input
       {id}
       class="input"
@@ -182,7 +184,12 @@
     {/if}
   </div>
   {#if open}
-    <div class="date-popover" role="dialog" aria-label={t("datePickerLabel")}>
+    <div
+      class="date-popover"
+      role="dialog"
+      aria-label={t("datePickerLabel")}
+      use:anchoredPopover={{ anchor: anchorEl }}
+    >
       <div class="date-popover-header">
         <button
           type="button"

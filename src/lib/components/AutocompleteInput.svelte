@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { AutocompleteOption } from "../autocomplete";
   import { toAutocompleteOptions } from "../autocomplete";
+  import { anchoredPopover } from "../popover";
   import { foldKey } from "../sort";
 
   interface Props {
@@ -243,7 +244,12 @@
     onkeydown={onKeydown}
   />
   {#if open}
-    <ul class="autocomplete-list" id={listId} role="listbox">
+    <ul
+      class="autocomplete-list"
+      id={listId}
+      role="listbox"
+      use:anchoredPopover={{ anchor: root, matchWidth: true }}
+    >
       {#if loading && loadingText}
         <li class="autocomplete-status" role="status">{loadingText}</li>
       {:else if options.length > 0}

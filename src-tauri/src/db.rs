@@ -248,10 +248,15 @@ fn apply_migrations(
     if expected_count == 0 {
         return Ok(());
     }
+    let pending: Vec<(i64, &str)> = migrations
+        .iter()
+        .copied()
+        .filter(|(step, _)| *step > from_version)
+        .collect();
     // Validate ordering and contiguous increments before touching the database.
     let mut expected = from_version + 1;
     let mut count = 0usize;
-    for (step, _) in migrations {
+    for (step, _) in &pending {
         if *step != expected {
             return Err(AppError::of(ErrorCode::DbError, lang));
         }
@@ -265,7 +270,7 @@ fn apply_migrations(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| AppError::of(ErrorCode::DbError, lang))?;
-    for (expected, (step, sql)) in (from_version + 1..).zip(migrations.iter()) {
+    for (expected, (step, sql)) in (from_version + 1..).zip(pending.iter()) {
         if *step != expected {
             return Err(AppError::of(ErrorCode::DbError, lang));
         }
@@ -772,6 +777,40 @@ CREATE INDEX idx_operation_lines_item_id ON operation_lines(item_id);
             .filter(|n| n.starts_with("rack.backup-"))
             .collect();
         assert_eq!(backups.len(), 1);
+        drop(conn);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migration_skips_steps_at_or_below_current_version() {
+        let dir = temp_test_dir("db-migrate-baseline");
+        let db_path = dir.join("rack.db");
+        drop(open_database(&db_path, Lang::En).unwrap());
+        let migrations = [
+            (2, "CREATE TABLE skipped_step_two (id INTEGER PRIMARY KEY);"),
+            (
+                3,
+                "CREATE TABLE applied_step_three (id INTEGER PRIMARY KEY);",
+            ),
+        ];
+        let conn = open_database_with_migrations(&db_path, Lang::En, 3, &migrations).unwrap();
+        assert_eq!(read_user_version(&conn).unwrap(), 3);
+        let applied: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='applied_step_three'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let skipped: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='skipped_step_two'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(applied, 1);
+        assert_eq!(skipped, 0);
         drop(conn);
         let _ = fs::remove_dir_all(dir);
     }

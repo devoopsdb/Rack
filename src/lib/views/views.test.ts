@@ -379,6 +379,70 @@ describe("JournalView", () => {
     );
   });
 
+  it("should cancel an operation after confirmation and reload the journal", async () => {
+    let items = [baseOp, outflow];
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_operations") {
+        return { items: [...items], total: items.length };
+      }
+      if (command === "cancel_operation") {
+        const id = (args as { id: number }).id;
+        items = items.filter((op) => op.id !== id);
+        return null;
+      }
+      return null;
+    });
+    const onnotify = vi.fn();
+    render(JournalView, { props: { active: true, onnotify } });
+    await waitFor(() => expect(screen.getByText("Marketing")).toBeTruthy());
+
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel operation #2" }));
+    await waitFor(() => expect(screen.getByText("Cancel operation?")).toBeTruthy());
+    expect(screen.getByText(/deleted from the journal/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(invokeMock).not.toHaveBeenCalledWith("cancel_operation", expect.anything());
+    expect(screen.getByText("Marketing")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel operation #2" }));
+    await waitFor(() => expect(screen.getByText("Cancel operation?")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel operation" }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("cancel_operation", { id: 2 }));
+    await waitFor(() => expect(screen.queryByText("Marketing")).toBeNull());
+    expect(onnotify).toHaveBeenCalledWith("Operation cancelled", "success");
+    expect(
+      invokeMock.mock.calls.some(
+        ([command, args]) =>
+          command === "list_operations" &&
+          ((args as { filter?: { offset?: number } } | undefined)?.filter?.offset === 0),
+      ),
+    ).toBe(true);
+    expect(screen.queryByText("Cancelled")).toBeNull();
+  });
+
+  it("should keep an operation active when cancellation fails", async () => {
+    invokeMock.mockImplementation(async (command) => {
+      if (command === "list_operations") {
+        return { items: [baseOp], total: 1 };
+      }
+      if (command === "cancel_operation") {
+        throw { code: "insufficient_stock", message: "Insufficient stock to cancel this inflow" };
+      }
+      return null;
+    });
+    const onnotify = vi.fn();
+    render(JournalView, { props: { active: true, onnotify } });
+    await waitFor(() => expect(screen.getByText("A5 Journal × 5")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel operation #1" }));
+    await waitFor(() => expect(screen.getByText("Cancel operation?")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel operation" }));
+    await waitFor(() =>
+      expect(onnotify).toHaveBeenCalledWith("Insufficient stock to cancel this inflow", "error"),
+    );
+    expect(screen.getByText("A5 Journal × 5")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel operation #1" })).toBeTruthy();
+    expect(screen.queryByText("Cancelled")).toBeNull();
+  });
+
   it("should block queries with invalid date range", async () => {
     invokeMock.mockResolvedValue({ items: [], total: 0 });
     render(JournalView, { props: { active: true, onnotify: vi.fn() } });

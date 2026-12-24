@@ -18,3 +18,7 @@ export function issueItems(input: IssueInput): Promise<OperationRecord> {
 export function listOperations(filter: OperationFilter): Promise<OperationListResponse> {
   return call<OperationListResponse>("list_operations", { filter });
 }
+
+export function cancelOperation(id: number): Promise<null> {
+  return call<null>("cancel_operation", { id });
+}

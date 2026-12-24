@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "../i18n/index.svelte";
+  import { anchoredPopover } from "../popover";
   import { maskTimeDigits, parseTimeHm } from "../dates";
   import Icon from "./Icon.svelte";
 
@@ -23,6 +24,7 @@
   let errorKind = $state<"required" | "invalid" | null>(null);
   let open = $state(false);
   let root = $state<HTMLDivElement | null>(null);
+  let anchorEl = $state<HTMLDivElement | null>(null);
   const hours = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, "0"));
   const minutes = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0"));
 
@@ -119,7 +121,7 @@
 <svelte:window onkeydowncapture={onWindowKeydown} />
 
 <div class="time-field" bind:this={root}>
-  <div class="date-input-row">
+  <div class="date-input-row" bind:this={anchorEl}>
     <input
       {id}
       class="input"
@@ -143,7 +145,12 @@
     </button>
   </div>
   {#if open}
-    <div class="time-popover" role="dialog" aria-label={t("timePickerLabel")}>
+    <div
+      class="time-popover"
+      role="dialog"
+      aria-label={t("timePickerLabel")}
+      use:anchoredPopover={{ anchor: anchorEl }}
+    >
       <div class="time-column" aria-label={t("timeHours")}>
         {#each hours as hour (hour)}
           <button

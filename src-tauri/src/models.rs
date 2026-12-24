@@ -185,6 +185,7 @@ pub struct CreateItemInput {
 pub struct UpdateItemInput {
     pub name: String,
     pub category_name: String,
+    pub current_balance: i64,
     #[serde(default)]
     pub image_source_path: Option<String>,
     #[serde(default)]
@@ -541,6 +542,41 @@ mod tests {
         assert_eq!(value["lines"][0]["category_name"], "Journals");
         assert_eq!(value["lines"][0]["supplier_name"], "PaperCo");
         assert_eq!(value["lines"][0]["supplier_phone"], "+994 50 123 45 67");
+        assert!(value.get("cancelled_at").is_none());
+    }
+
+    #[test]
+    fn update_item_input_requires_current_balance_and_serializes_snake_case() {
+        let input = UpdateItemInput {
+            name: "A5 Journal".into(),
+            category_name: "Journals".into(),
+            current_balance: 7,
+            image_source_path: None,
+            remove_image: false,
+        };
+        let value = serde_json::to_value(&input).unwrap();
+        assert_eq!(value["current_balance"], 7);
+        assert_eq!(value["category_name"], "Journals");
+        assert!(value.get("categoryName").is_none());
+        let parsed: UpdateItemInput = serde_json::from_value(serde_json::json!({
+            "name": "A5 Journal",
+            "category_name": "Journals",
+            "current_balance": 7
+        }))
+        .unwrap();
+        assert_eq!(parsed.current_balance, 7);
+        assert!(!parsed.remove_image);
+        let missing = serde_json::from_value::<UpdateItemInput>(serde_json::json!({
+            "name": "A5 Journal",
+            "category_name": "Journals"
+        }));
+        assert!(missing.is_err());
+        let non_integer = serde_json::from_value::<UpdateItemInput>(serde_json::json!({
+            "name": "A5 Journal",
+            "category_name": "Journals",
+            "current_balance": 1.5
+        }));
+        assert!(non_integer.is_err());
     }
 
     #[test]

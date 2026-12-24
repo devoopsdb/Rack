@@ -14,6 +14,7 @@
   import { normalizePhone } from "../phone";
   import { foldKey } from "../sort";
   import AutocompleteInput from "./AutocompleteInput.svelte";
+  import ConfirmModal from "./ConfirmModal.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import PhoneInput from "./PhoneInput.svelte";
@@ -34,11 +35,13 @@
   const isEdit = $derived(Boolean(item));
 
   const initialCategory = untrack(() => item?.category_name ?? "");
-  let name = $state(untrack(() => item?.name ?? ""));
+  const initialName = untrack(() => item?.name ?? "");
+  const initialQuantity = untrack(() => item?.current_balance ?? 1);
+  let name = $state(initialName);
   let category = $state(initialCategory);
   let supplierName = $state("");
   let supplierPhone = $state("");
-  let initialQuantity = $state(1);
+  let quantity = $state(initialQuantity);
   let existingItem = $state<ItemSuggestion | null>(null);
   let namePending = $state(false);
   let supplierPending = $state(false);
@@ -58,6 +61,33 @@
   let errSupplier = $state("");
   let submitError = $state("");
   let saving = $state(false);
+  let showDiscard = $state(false);
+
+  const dirty = $derived(
+    name !== initialName ||
+      category !== initialCategory ||
+      supplierName !== "" ||
+      supplierPhone !== "" ||
+      quantity !== initialQuantity ||
+      imageSourcePath !== null ||
+      removeImage,
+  );
+
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (dirty) {
+      showDiscard = true;
+      return;
+    }
+    onclose();
+  }
+
+  function discardAndClose() {
+    showDiscard = false;
+    onclose();
+  }
 
   const savingBlocked = $derived(saving || namePending || supplierPending);
   const quantityLabel = $derived(
@@ -182,9 +212,13 @@
   }
 
   function clearImage() {
-    imagePreview = null;
-    imageSourcePath = null;
-    removeImage = Boolean(item?.image_file);
+    if (imageSourcePath) {
+      imageSourcePath = null;
+      imagePreview = null;
+    } else {
+      imagePreview = null;
+      removeImage = Boolean(item?.image_file);
+    }
     imageError = "";
   }
 
@@ -235,17 +269,15 @@
       errCategory = t("itemModalCategoryTooLong");
     }
     let quantityInvalid = false;
-    if (!isEdit) {
-      if (
-        !Number.isInteger(initialQuantity) ||
-        initialQuantity < 0 ||
-        initialQuantity > 999999
-      ) {
-        quantityInvalid = true;
-      }
+    if (
+      !Number.isInteger(quantity) ||
+      quantity < 0 ||
+      quantity > 999999
+    ) {
+      quantityInvalid = true;
     }
     let normalizedSupplierPhone: string | null = "";
-    if (!isEdit && initialQuantity > 0) {
+    if (!isEdit && quantity > 0) {
       if (!displaySupplier && supplierPhone.trim()) {
         errSupplier = t("itemModalSupplierPhoneRequiresSupplier");
       } else if (supplierPhone.trim()) {
@@ -264,16 +296,17 @@
         await updateItem(item.id, {
           name: displayName,
           category_name: displayCategory,
+          current_balance: quantity,
           image_source_path: imageSourcePath,
           remove_image: removeImage,
         });
         onsaved("itemModalSavedToast");
       } else {
-        const useSupplier = initialQuantity > 0 && displaySupplier.length > 0;
+        const useSupplier = quantity > 0 && displaySupplier.length > 0;
         await createItem({
           name: displayName,
           category_name: displayCategory,
-          initial_quantity: initialQuantity,
+          initial_quantity: quantity,
           image_source_path: imageSourcePath,
           supplier_name: useSupplier ? displaySupplier : null,
           supplier_phone: useSupplier
@@ -283,7 +316,7 @@
             : null,
         });
         if (existingItem) {
-          onsaved(initialQuantity > 0 ? "itemModalQuantityAddedToast" : "itemModalSavedToast");
+          onsaved(quantity > 0 ? "itemModalQuantityAddedToast" : "itemModalSavedToast");
         } else {
           onsaved("itemModalAddedToast");
         }
@@ -298,8 +331,8 @@
 
 <Modal
   title={isEdit ? t("itemModalEditTitle") : t("itemModalAddTitle")}
-  width={720}
-  {onclose}
+  width={640}
+  onclose={requestClose}
   closeDisabled={saving}
 >
   <form
@@ -309,16 +342,22 @@
       void save();
     }}
   >
-    <section class="form-section span-2">
-      <h3 class="form-section-title">{t("itemModalSectionItem")}</h3>
-      <div class="field">
-        <label for="item-name">{t("itemModalName")}</label>
+    <div class="field span-2">
+      <label for="item-name">{t("itemModalName")}</label>
+      {#if isEdit}
+        <input
+          id="item-name"
+          class="input"
+          bind:value={name}
+          aria-label={t("itemModalName")}
+          aria-invalid={Boolean(errName)}
+        />
+      {:else}
         <AutocompleteInput
           id="item-name"
           bind:value={name}
           ariaLabel={t("itemModalName")}
           invalid={Boolean(errName)}
-          placeholder={t("itemModalNamePlaceholder")}
           loadingText={t("commonLoading")}
           emptyText={t("commonNoMatches")}
           fetchOptions={async (query) =>
@@ -340,147 +379,122 @@
             namePending = pending;
           }}
         />
-        {#if existingItem}
-          <p class="field-hint">
-            {t("itemModalExistingItemHint", {
-              count: existingItem.current_balance,
-              category: existingItem.category_name,
-            })}
-          </p>
-        {/if}
-        {#if errName}
-          <p class="field-error" role="alert">{errName}</p>
-        {/if}
-      </div>
+      {/if}
+      {#if errName}
+        <p class="field-error" role="alert">{errName}</p>
+      {/if}
+    </div>
 
-      <div class="field">
-        <label for="item-category">{t("itemModalCategory")}</label>
-        <AutocompleteInput
-          id="item-category"
-          bind:value={category}
-          ariaLabel={t("itemModalCategory")}
-          invalid={Boolean(errCategory)}
-          loadingText={t("commonLoading")}
-          emptyText={t("commonNoMatches")}
-          fetchSuggestions={(query) => searchDictionary("category", query)}
-        />
-        <p class="field-hint">{t("itemModalCategoryHint")}</p>
-        {#if errCategory}
-          <p class="field-error" role="alert">{errCategory}</p>
-        {/if}
-      </div>
-    </section>
+    <div class="field span-2">
+      <label for="item-category">{t("itemModalCategory")}</label>
+      <AutocompleteInput
+        id="item-category"
+        bind:value={category}
+        ariaLabel={t("itemModalCategory")}
+        invalid={Boolean(errCategory)}
+        loadingText={t("commonLoading")}
+        emptyText={t("commonNoMatches")}
+        fetchSuggestions={(query) => searchDictionary("category", query)}
+      />
+      {#if errCategory}
+        <p class="field-error" role="alert">{errCategory}</p>
+      {/if}
+    </div>
 
     {#if !isEdit}
-      <section class="form-section span-2">
-        <h3 class="form-section-title">{t("itemModalSectionSupply")}</h3>
-        <div class="form-grid span-2">
-          <div class="field">
-            <label for="item-supplier">
-              {t("itemModalSupplier")}
-              <span class="optional-label">{t("commonOptional")}</span>
-            </label>
-            <AutocompleteInput
-              id="item-supplier"
-              bind:value={supplierName}
-              ariaLabel={t("itemModalSupplier")}
-              loadingText={t("commonLoading")}
-              emptyText={t("commonNoMatches")}
-              fetchOptions={async (query) =>
-                (await searchSuppliers(query)).map((found) => ({
-                  value: found.name,
-                  hint: found.contact_phone ?? "",
-                  meta: found,
-                }))
-              }
-              onSelect={selectSupplierOption}
-              onExactMatchChange={(option) => {
-                if (option?.meta) {
-                  applySupplierAutoFill(option.meta as SupplierSuggestion);
-                } else {
-                  clearSupplierAutoFill();
-                }
-              }}
-              onPendingChange={(pending) => {
-                supplierPending = pending;
-              }}
-            />
-          </div>
-          <PhoneInput
-            id="item-supplier-phone"
-            label={t("itemModalSupplierPhone")}
-            optionalLabel={t("commonOptional")}
-            bind:value={supplierPhone}
-            invalid={Boolean(errSupplier)}
-            ariaLabel={t("itemModalSupplierPhone")}
-          />
-        </div>
-        {#if errSupplier}
-          <p class="field-error" role="alert">{errSupplier}</p>
-        {/if}
-      </section>
+      <div class="field">
+        <label for="item-supplier">
+          {t("itemModalSupplier")}
+          <span class="optional-label">{t("commonOptional")}</span>
+        </label>
+        <AutocompleteInput
+          id="item-supplier"
+          bind:value={supplierName}
+          ariaLabel={t("itemModalSupplier")}
+          loadingText={t("commonLoading")}
+          emptyText={t("commonNoMatches")}
+          fetchOptions={async (query) =>
+            (await searchSuppliers(query)).map((found) => ({
+              value: found.name,
+              hint: found.contact_phone ?? "",
+              meta: found,
+            }))
+          }
+          onSelect={selectSupplierOption}
+          onExactMatchChange={(option) => {
+            if (option?.meta) {
+              applySupplierAutoFill(option.meta as SupplierSuggestion);
+            } else {
+              clearSupplierAutoFill();
+            }
+          }}
+          onPendingChange={(pending) => {
+            supplierPending = pending;
+          }}
+        />
+      </div>
+      <PhoneInput
+        id="item-supplier-phone"
+        label={t("itemModalSupplierPhone")}
+        optionalLabel={t("commonOptional")}
+        bind:value={supplierPhone}
+        invalid={Boolean(errSupplier)}
+        error={errSupplier}
+        ariaLabel={t("itemModalSupplierPhone")}
+      />
     {/if}
 
-    <section class="form-section span-2">
-      <h3 class="form-section-title">{t("itemModalSectionStock")}</h3>
-      {#if isEdit && item}
-        <div class="field">
-          <span class="field-label">{t("itemModalCurrentStock")}</span>
-          <div class="readonly-stock">
-            <strong>{item.current_balance}</strong> {t("commonPcs")}
-          </div>
-        </div>
-      {:else}
-        <div class="field">
-          <span class="field-label">{quantityLabel}</span>
-          <QuantityStepper
-            bind:value={initialQuantity}
-            min={0}
-            max={999999}
-            label={quantityLabel}
-            invalidMessage={t("itemModalQuantityInvalid")}
-          />
-        </div>
-        {#if existingItem}
-          <div class="summary-preview" aria-live="polite">
-            <span>{t("itemModalExistingStock", { count: existingItem.current_balance })}</span>
-            <span>+</span>
-            <strong>{initialQuantity}</strong>
-            <span>=</span>
-            <strong>{existingItem.current_balance + initialQuantity}</strong>
-            <span>{t("commonPcs")}</span>
-          </div>
-        {/if}
-      {/if}
+    <div class="field">
+      <span class="field-label">
+        {isEdit ? t("itemModalCurrentStock") : quantityLabel}
+      </span>
+      <QuantityStepper
+        bind:value={quantity}
+        min={0}
+        max={999999}
+        label={isEdit ? t("itemModalCurrentStock") : quantityLabel}
+        invalidMessage={t("itemModalQuantityInvalid")}
+      />
+    </div>
 
-      <div class="field">
-        <span class="field-label">{t("itemModalImage")}</span>
-        <div class="image-picker">
-          <div class="image-preview">
-            {#if imagePreview}
-              <img src={imagePreview} alt={t("itemModalImageAlt")} />
-            {:else}
-              <div class="image-placeholder" role="img" aria-label={t("itemModalPlaceholderAlt")}>
-                <Icon name="image" size={28} />
-              </div>
-            {/if}
-          </div>
-          <div class="image-actions">
-            <button type="button" class="btn btn-secondary btn-small" onclick={() => void chooseImage()}>
-              {imagePreview ? t("itemModalReplaceImage") : t("itemModalChooseImage")}
-            </button>
-            {#if isEdit && imagePreview}
-              <button type="button" class="btn btn-quiet btn-small" onclick={clearImage}>
-                {t("itemModalRemoveImage")}
-              </button>
-            {/if}
-          </div>
+    <div class="field">
+      <span class="field-label">{t("itemModalImage")}</span>
+      <div class="image-picker">
+        <div class="image-preview">
+          {#if imagePreview}
+            <img src={imagePreview} alt={t("itemModalImageAlt")} />
+          {:else}
+            <div class="image-placeholder" role="img" aria-label={t("itemModalPlaceholderAlt")}>
+              <Icon name="image" size={24} />
+            </div>
+          {/if}
         </div>
-        {#if imageError}
-          <p class="field-error" role="alert">{imageError}</p>
-        {/if}
+        <div class="image-actions">
+          <button type="button" class="btn btn-secondary btn-small" onclick={() => void chooseImage()}>
+            {imagePreview ? t("itemModalReplaceImage") : t("itemModalChooseImage")}
+          </button>
+          {#if imagePreview}
+            <button type="button" class="btn btn-quiet btn-small" onclick={clearImage}>
+              {t("itemModalRemoveImage")}
+            </button>
+          {/if}
+        </div>
       </div>
-    </section>
+      {#if imageError}
+        <p class="field-error" role="alert">{imageError}</p>
+      {/if}
+    </div>
+
+    {#if !isEdit && existingItem}
+      <div class="summary-preview span-2" aria-live="polite">
+        <span>{t("itemModalExistingStock", { count: existingItem.current_balance })}</span>
+        <span>+</span>
+        <strong>{quantity}</strong>
+        <span>=</span>
+        <strong>{existingItem.current_balance + quantity}</strong>
+        <span>{t("commonPcs")}</span>
+      </div>
+    {/if}
 
     {#if submitError}
       <p class="form-error span-2" role="alert">{submitError}</p>
@@ -491,7 +505,7 @@
         type="button"
         class="btn btn-secondary"
         disabled={saving}
-        onclick={() => onclose()}
+        onclick={() => requestClose()}
       >
         {t("commonCancel")}
       </button>
@@ -501,3 +515,13 @@
     </footer>
   </form>
 </Modal>
+
+{#if showDiscard}
+  <ConfirmModal
+    title={t("discardChangesTitle")}
+    message={t("discardChangesMessage")}
+    confirmLabel={t("discardChangesConfirm")}
+    onconfirm={discardAndClose}
+    oncancel={() => (showDiscard = false)}
+  />
+{/if}

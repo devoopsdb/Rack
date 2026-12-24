@@ -64,6 +64,7 @@ message_catalog! {
     RecipientInUse => ("Təhvil alan istifadə olunur və silinə bilməz", "Получатель используется и не может быть удалён", "Recipient is in use and cannot be deleted"),
     SupplierInUse => ("Təchizatçı istifadə olunur və silinə bilməz", "Поставщик используется и не может быть удалён", "Supplier is in use and cannot be deleted"),
     InsufficientStock => ("Stokda kifayət qədər məhsul yoxdur", "Недостаточно товара на складе", "Insufficient stock"),
+    CancelInsufficientStock => ("Mədaxili ləğv etmək üçün stokda kifayət qədər məhsul yoxdur", "Недостаточно товара для отмены прихода", "Insufficient stock to cancel this inflow"),
     OutOfStock => ("Məhsul stokda yoxdur", "Товара нет в наличии", "Item is out of stock"),
     InvalidImage => ("Şəkil faylı düzgün deyil", "Недопустимый файл изображения", "Invalid image file"),
     FileBusy => ("Fayl başqa proqramda açıqdır", "Файл открыт в другой программе", "File is open in another application"),

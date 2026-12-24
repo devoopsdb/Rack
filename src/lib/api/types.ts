@@ -55,6 +55,7 @@ export interface CreateItemInput {
 export interface UpdateItemInput {
   name: string;
   category_name: string;
+  current_balance: number;
   image_source_path?: string | null;
   remove_image: boolean;
 }
