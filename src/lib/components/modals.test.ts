@@ -130,6 +130,14 @@ describe("ItemModal", () => {
     resolveCreate({});
   });
 
+  it("should render modal footer outside the scrollable body", () => {
+    render(ItemModal, {
+      props: { item, onclose: vi.fn(), onsaved: vi.fn() },
+    });
+    expect(document.querySelector(".modal-card > .modal-footer")).toBeTruthy();
+    expect(document.querySelector(".modal-body .modal-footer")).toBeNull();
+  });
+
   it("should omit redundant headings and helper copy", () => {
     const { container } = render(ItemModal, {
       props: { item: null, onclose: vi.fn(), onsaved: vi.fn() },

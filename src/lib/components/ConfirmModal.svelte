@@ -21,8 +21,7 @@
   }: Props = $props();
 </script>
 
-<Modal title={title} width={540} onclose={oncancel} closeDisabled={busy}>
-  <p class="confirm-message">{message}</p>
+{#snippet modalFooter()}
   <footer class="modal-footer">
     <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => oncancel()}>
       {t("commonCancel")}
@@ -36,4 +35,14 @@
       {confirmLabel || t("commonConfirm")}
     </button>
   </footer>
+{/snippet}
+
+<Modal
+  title={title}
+  width={540}
+  onclose={oncancel}
+  closeDisabled={busy}
+  footer={modalFooter}
+>
+  <p class="confirm-message">{message}</p>
 </Modal>

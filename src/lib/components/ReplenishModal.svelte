@@ -155,11 +155,28 @@
   }
 </script>
 
+{#snippet modalFooter()}
+  <footer class="modal-footer">
+    <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => requestClose()}>
+      {t("commonCancel")}
+    </button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      disabled={savingBlocked}
+      onclick={() => void submit()}
+    >
+      {saving ? t("replenishModalBusy") : t("commonReplenish")}
+    </button>
+  </footer>
+{/snippet}
+
 <Modal
   title={t("replenishModalTitle")}
   width={640}
   onclose={requestClose}
   closeDisabled={saving}
+  footer={modalFooter}
 >
   <form
     class="form-stack"
@@ -259,15 +276,6 @@
     {#if submitError}
       <p class="form-error" role="alert">{submitError}</p>
     {/if}
-
-    <footer class="modal-footer">
-      <button type="button" class="btn btn-secondary" disabled={saving} onclick={() => requestClose()}>
-        {t("commonCancel")}
-      </button>
-      <button type="submit" class="btn btn-primary" disabled={savingBlocked}>
-        {saving ? t("replenishModalBusy") : t("commonReplenish")}
-      </button>
-    </footer>
   </form>
 </Modal>
 

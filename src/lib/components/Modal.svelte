@@ -12,6 +12,7 @@
     initialFocus?: string;
     onclose: () => void;
     closeDisabled?: boolean;
+    footer?: Snippet;
     children: Snippet;
   }
 
@@ -22,6 +23,7 @@
     initialFocus = "",
     onclose,
     closeDisabled = false,
+    footer,
     children,
   }: Props = $props();
 
@@ -131,5 +133,8 @@
     <div class="modal-body">
       {@render children()}
     </div>
+    {#if footer}
+      {@render footer()}
+    {/if}
   </div>
 </div>
